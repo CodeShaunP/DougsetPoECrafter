@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dougset PoE Crafter</title>
+<meta name="description" content="Paste a Path of Exile 2 item, list the mods you want, and see what stands between the two.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 29 16 16 30 3 16Z' fill='%23d9a441'/><path d='M16 9 23 16 16 23 9 16Z' fill='%2317191c'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Dougset PoE Crafter</h1>
+  <p id="version">Path of Exile 2</p>
+</header>
+
+<main>
+  <section id="item-panel" aria-labelledby="item-title">
+    <h2 id="item-title">Your item</h2>
+    <div id="paste">
+      <label for="text">Hover over the item in game, press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>C</kbd>, then paste it here.</label>
+      <textarea id="text" rows="9" spellcheck="false" autocomplete="off" placeholder="Item Class: Rings&#10;Rarity: Rare&#10;…"></textarea>
+      <button type="button" id="sample" class="quiet">Try an example ring</button>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <div id="item" hidden></div>
+  </section>
+
+  <section id="goal-panel" aria-labelledby="goal-title">
+    <h2 id="goal-title">What you want</h2>
+    <p id="goal-empty">Paste an item first. The mods it can have will show up here.</p>
+    <div id="goal" hidden>
+      <div class="finder">
+        <label for="search">Add a mod</label>
+        <input id="search" type="search" autocomplete="off" placeholder="life, fire res, spell damage…" role="combobox" aria-expanded="false" aria-controls="options" aria-autocomplete="list">
+        <ul id="options" role="listbox" aria-label="Mods this item can have" hidden></ul>
+      </div>
+      <div id="targets"></div>
+    </div>
+  </section>
+
+  <section id="result" aria-labelledby="result-title" aria-live="polite" hidden>
+    <h2 id="result-title"></h2>
+    <div id="result-body"></div>
+  </section>
+</main>
+
+<footer>
+  <p>Mod data comes from the community <a href="https://repoe-fork.github.io/poe2/">RePoE export</a> of the game files. This site isn’t affiliated with or endorsed by Grinding Gear Games.</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
