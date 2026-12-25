@@ -1,0 +1,329 @@
+import { familiesFor } from './mods.js';
+import { parseItem, ItemError } from './parse.js';
+import { analyze, bestTier, limitsFor } from './analyze.js';
+
+const SAMPLE = `Item Class: Rings
+Rarity: Rare
+Rune Loop
+Prismatic Ring
+--------
+Requires: Level 45
+--------
+Item Level: 79
+--------
+{ Implicit Modifier \u2014 Elemental, Fire, Cold, Lightning, Resistance }
++8(7-10)% to all Elemental Resistances
+--------
+{ Prefix Modifier "Vaporous" (Tier: 3) \u2014 Defences }
++143(124-151) to Evasion Rating
+{ Suffix Modifier "of the Wrestler" (Tier: 7) \u2014 Attribute }
++12(9-12) to Strength
+{ Suffix Modifier "of Warmth" (Tier: 3) \u2014 Mana }
+8(8-12)% increased Mana Regeneration Rate
+5% increased Light Radius
+{ Suffix Modifier "of the Penguin" (Tier: 7) \u2014 Elemental, Cold, Resistance }
++15(11-15)% to Cold Resistance`;
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, className, ...children) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((c) => c != null));
+  return node;
+};
+const button = (label, onClick, className = '') => {
+  const b = el('button', className, label);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+};
+
+let data;
+let item = null;
+let families = new Map();
+let targets = [];
+let source = '';
+
+function save() {
+  try {
+    localStorage.setItem('crafter', JSON.stringify({ source, targets }));
+  } catch { /* storage can be turned off; the page still works */ }
+}
+
+function loadItem(text, wanted = []) {
+  $('error').hidden = true;
+  try {
+    item = parseItem(data, text);
+  } catch (error) {
+    if (!(error instanceof ItemError)) throw error;
+    $('error').textContent = error.message;
+    $('error').hidden = false;
+    return;
+  }
+  source = text;
+  families = familiesFor(data, item.base);
+  targets = wanted.filter((t) => families.get(t.key)?.tiers[t.tier - 1]);
+  render();
+}
+
+function clearItem() {
+  item = null;
+  source = '';
+  targets = [];
+  $('text').value = '';
+  render();
+  $('text').focus();
+}
+
+function addTarget(key, tier) {
+  if (targets.some((t) => t.key === key)) return;
+  const family = families.get(key);
+  targets.push({ key, tier: tier ?? bestTier(family, item.level) ?? family.tiers.length });
+  render();
+}
+
+const sideName = (side, n) => (side === 'prefix' ? (n === 1 ? 'prefix' : 'prefixes') : n === 1 ? 'suffix' : 'suffixes');
+const tierOf = (m) => {
+  const index = families.get(m.family)?.tiers.indexOf(m.mod) ?? -1;
+  return index < 0 ? null : index + 1;
+};
+
+function describe(m) {
+  const tier = tierOf(m);
+  return [
+    tier ? `Tier ${tier}` : m.mod ? 'Doesn’t roll on this base normally' : 'Not in the current game data',
+    m.fractured && 'fractured',
+    m.desecrated && 'desecrated',
+  ].filter(Boolean).join(', ');
+}
+
+function renderItem() {
+  const box = $('item');
+  $('paste').hidden = Boolean(item);
+  box.hidden = !item;
+  if (!item) return;
+  const limits = limitsFor(item);
+  box.className = item.rarity;
+  const names = item.title.includes(item.baseName) ? [item.title] : [item.title, item.baseName];
+  box.replaceChildren(
+    el('div', 'name', ...names.map((n) => el('span', '', n))),
+    el('p', 'facts', [`Item level ${item.level}`, item.rarity, ...item.flags].join(' · ')),
+  );
+  for (const side of ['prefix', 'suffix']) {
+    const mods = item.mods.filter((m) => m.side === side);
+    box.append(el('h3', '', el('span', '', side === 'prefix' ? 'Prefixes' : 'Suffixes'), el('span', '', `${mods.length} of ${limits[side]}`)));
+    for (const m of mods) {
+      const wanted = targets.some((t) => t.key === m.family);
+      const tier = tierOf(m);
+      const text = m.text.replace(/([\d.,]+)\([^)]*\)/g, '$1');
+      const keep = tier && !wanted ? button('Keep', () => addTarget(m.family, tier)) : null;
+      keep?.setAttribute('aria-label', `Keep ${text}`);
+      box.append(el('div', 'row', el('div', '', el('span', 'mod', text), el('span', 'meta', describe(m))), keep));
+    }
+  }
+  box.append(el('div', 'item-foot', button('Paste a different item', clearItem, 'quiet')));
+}
+
+function tierLabel(mod, tier) {
+  const numbers = mod.text.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)|\d[\d.]*/g)?.map((n) => n.replace(/[()]/g, '').replace(/(\d)-/, '$1–')) ?? [];
+  const locked = mod.level > item.level ? `, needs item level ${mod.level}` : '';
+  return `Tier ${tier}${numbers.length ? `: ${numbers.join(' / ')}` : ''}${locked}`;
+}
+
+function renderTargets() {
+  $('goal-empty').hidden = Boolean(item);
+  $('goal').hidden = !item;
+  if (!item) return;
+  const limits = limitsFor(item);
+  const box = $('targets');
+  box.replaceChildren();
+  if (!targets.length) box.append(el('p', 'meta', 'Search for each mod you want, or press Keep on the ones the item already has.'));
+  for (const side of ['prefix', 'suffix']) {
+    const mine = targets.filter((t) => families.get(t.key).side === side);
+    if (!mine.length) continue;
+    box.append(el('h3', '', el('span', '', side === 'prefix' ? 'Prefixes' : 'Suffixes'), el('span', '', `${mine.length} of ${limits[side]}`)));
+    for (const t of mine) {
+      const family = families.get(t.key);
+      const select = el('select', '');
+      select.setAttribute('aria-label', `Lowest tier you’d accept for ${family.label}`);
+      family.tiers.forEach((mod, i) => select.append(new Option(tierLabel(mod, i + 1) + (i ? ' or better' : ''), i + 1, false, i + 1 === t.tier)));
+      select.addEventListener('change', () => {
+        t.tier = Number(select.value);
+        render();
+        document.querySelector(`[data-key="${CSS.escape(t.key)}"] select`)?.focus();
+      });
+      const remove = button('Remove', () => {
+        targets = targets.filter((x) => x !== t);
+        render();
+        $('search').focus();
+      });
+      remove.setAttribute('aria-label', `Remove ${family.label}`);
+      const row = el('div', 'row targets-row',
+        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Desecrated only') : null),
+        el('div', 'actions', select, remove));
+      row.dataset.key = t.key;
+      box.append(row);
+    }
+  }
+}
+
+function summary(r) {
+  if (r.finished) return ['Your item already has everything you want', 'There’s nothing left to craft.', '--good'];
+  if (!r.possible) return ['Not possible on this item', 'Change the goal or start from a different item.', '--bad'];
+  const missing = r.wants.filter((w) => w.status === 'missing').length;
+  const upgrade = r.wants.filter((w) => w.status === 'upgrade').length;
+  const remove = r.slots.prefix.remove + r.slots.suffix.remove;
+  const parts = [
+    missing && `add ${missing} ${missing === 1 ? 'mod' : 'mods'}`,
+    upgrade && `raise ${upgrade} to a better tier`,
+    remove && `clear ${remove} ${remove === 1 ? 'mod' : 'mods'} you don’t need`,
+  ].filter(Boolean);
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  return ['Possible on this item', `You still need to ${list}.`, '--gold'];
+}
+
+const WANT = { done: 'Done', upgrade: 'Tier too low', missing: 'Missing', impossible: 'Not possible' };
+const EXTRA = { clash: 'Has to go', space: 'Could make room', fits: 'Can stay', fractured: 'Locked in place' };
+
+function renderResult() {
+  const box = $('result');
+  box.hidden = !item || !targets.length;
+  if (box.hidden) return;
+  const r = analyze(item, families, targets);
+  const [title, lead, tone] = summary(r);
+  box.style.setProperty('--tone', `var(${tone})`);
+  $('result-title').textContent = title;
+  const body = $('result-body');
+  body.replaceChildren(el('p', 'lead', lead));
+  if (r.problems.length) body.append(el('ul', 'problems', ...r.problems.map((p) => el('li', '', p))));
+  if (r.slots.warning) body.append(el('p', 'lead', r.slots.warning));
+
+  const wants = el('div', '', el('h3', '', 'What you want'));
+  for (const w of r.wants) {
+    const has = w.current && w.status !== 'done' ? `The item has Tier ${tierOf(w.current) ?? 'unknown'}. ` : '';
+    const note = has + w.notes.join(' ');
+    wants.append(el('div', 'row',
+      el('div', '', el('span', 'mod', w.family.label), el('span', 'meta', `Tier ${w.tier}${w.tier > 1 ? ' or better' : ''}, ${w.family.side}`)),
+      el('span', `status ${w.status}`, WANT[w.status]),
+      note ? el('div', 'note', note.trim()) : null));
+  }
+
+  const rest = el('div', '', el('h3', '', 'What else is on the item'));
+  if (!r.extras.length) rest.append(el('p', 'meta', 'Nothing else.'));
+  for (const e of r.extras) {
+    rest.append(el('div', 'row',
+      el('div', '', el('span', 'mod', e.mod.text.replace(/([\d.,]+)\([^)]*\)/g, '$1')), el('span', 'meta', `${describe(e.mod)}, ${e.mod.side}`)),
+      el('span', `status ${e.reason}`, EXTRA[e.reason]),
+      e.reason === 'clash' ? el('div', 'note', `It blocks “${e.clashWith}”.`) : null));
+  }
+  for (const side of ['prefix', 'suffix']) {
+    const n = r.slots[side].alsoRemove;
+    if (n && r.possible) rest.append(el('p', 'meta', `Remove any ${n} of the ${sideName(side, 2)} marked “Could make room”.`));
+  }
+  body.append(el('div', 'columns', wants, rest));
+}
+
+function render() {
+  renderItem();
+  renderTargets();
+  renderResult();
+  closeOptions();
+  save();
+}
+
+// ---- mod search ----
+const search = $('search');
+const options = $('options');
+let active = 0;
+const ALIASES = { res: 'resistance', resist: 'resistance', resists: 'resistance', dmg: 'damage', phys: 'physical', crit: 'critical', es: 'energy shield', ms: 'movement speed', int: 'intelligence', dex: 'dexterity', str: 'strength', regen: 'regeneration', ele: 'elemental' };
+
+function matches() {
+  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean).map((w) => ALIASES[w] ?? w);
+  return [...families.values()]
+    .filter((f) => !targets.some((t) => t.key === f.key))
+    .filter((f) => {
+      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''}`.toLowerCase();
+      return words.every((w) => text.includes(w));
+    })
+    .sort((a, b) => a.desecrated - b.desecrated || a.side.localeCompare(b.side) || a.label.length - b.label.length);
+}
+
+function closeOptions() {
+  options.hidden = true;
+  search.setAttribute('aria-expanded', 'false');
+  search.removeAttribute('aria-activedescendant');
+}
+
+function highlight(index) {
+  const rows = options.querySelectorAll('[role="option"]');
+  if (!rows.length) return;
+  active = (index + rows.length) % rows.length;
+  rows.forEach((row, i) => row.setAttribute('aria-selected', String(i === active)));
+  rows[active].scrollIntoView({ block: 'nearest' });
+  search.setAttribute('aria-activedescendant', rows[active].id);
+}
+
+function choose(key) {
+  search.value = '';
+  addTarget(key);
+  search.focus();
+  closeOptions();
+}
+
+function openOptions() {
+  const hits = matches();
+  options.replaceChildren(...hits.map((f, i) => {
+    const best = bestTier(f, item.level);
+    const facts = [f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'desecrated only', best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
+    const row = el('li', '', el('span', 'mod', f.label), el('span', 'meta', facts));
+    row.id = `option-${i}`;
+    row.setAttribute('role', 'option');
+    row.addEventListener('mousedown', (e) => e.preventDefault());
+    row.addEventListener('click', () => choose(f.key));
+    return row;
+  }));
+  if (!hits.length) options.append(el('li', 'none', 'This base can’t have a mod like that.'));
+  options.hidden = false;
+  search.setAttribute('aria-expanded', 'true');
+  highlight(0);
+}
+
+search.addEventListener('input', openOptions);
+search.addEventListener('focus', openOptions);
+search.addEventListener('click', openOptions);
+search.addEventListener('blur', closeOptions);
+search.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (options.hidden) openOptions();
+    else highlight(active + (e.key === 'ArrowDown' ? 1 : -1));
+  } else if (e.key === 'Enter' && !options.hidden) {
+    e.preventDefault();
+    options.querySelectorAll('[role="option"]')[active]?.click();
+  } else if (e.key === 'Escape') {
+    closeOptions();
+  }
+});
+
+$('text').addEventListener('input', () => {
+  if ($('text').value.trim()) loadItem($('text').value);
+  else $('error').hidden = true;
+});
+$('sample').addEventListener('click', () => loadItem(SAMPLE));
+
+try {
+  const res = await fetch('data.json');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  data = await res.json();
+  $('version').textContent = `Path of Exile 2, game version ${data.version}`;
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem('crafter'));
+  } catch { /* ignore unreadable saves */ }
+  if ($('text').value.trim()) loadItem($('text').value);
+  else if (saved?.source) loadItem(saved.source, saved.targets);
+} catch (error) {
+  console.error(error);
+  $('error').textContent = 'The mod data didn’t load. Reload the page to try again.';
+  $('error').hidden = false;
+}
