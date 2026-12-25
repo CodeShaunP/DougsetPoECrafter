@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "data": "node scripts/build-data.mjs",
+    "prices": "node scripts/fetch-prices.mjs",
     "test": "node --test",
     "start": "python3 -m http.server 8080 --directory docs"
   }

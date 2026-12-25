@@ -43,10 +43,38 @@
     <h2 id="result-title"></h2>
     <div id="result-body"></div>
   </section>
+
+  <section id="route" class="wide" aria-labelledby="route-title" hidden>
+    <h2 id="route-title">Cheapest route</h2>
+    <div id="route-body" aria-live="polite"></div>
+    <div id="restart-row">
+      <label><input type="checkbox" id="start-over"> Start over on a new base when that’s cheaper</label>
+      <label>A new base costs <input type="number" id="base-price" min="0" step="any" inputmode="decimal"> exalted</label>
+    </div>
+    <p class="meta">The odds are rough estimates, because the game doesn’t publish how likely each mod is. The route uses orbs, omens and essences. It leaves out fracturing, desecration, corruption and Forgemarks. <span id="market"></span></p>
+  </section>
+
+  <section id="bench" class="wide" aria-labelledby="bench-title" hidden>
+    <h2 id="bench-title">Practice bench</h2>
+    <p class="lead">Use currency on a copy of your item. Nothing here costs anything.</p>
+    <div class="columns">
+      <div>
+        <div id="bench-item"></div>
+        <div id="bench-spend"></div>
+        <ol id="bench-log" aria-label="What you’ve done, newest first"></ol>
+      </div>
+      <div>
+        <label for="bench-filter">Find a currency</label>
+        <input id="bench-filter" type="search" autocomplete="off" placeholder="exalted, essence of flames…">
+        <div id="bench-omens"></div>
+        <div id="bench-tools"></div>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer>
-  <p>Mod data comes from the community <a href="https://repoe-fork.github.io/poe2/">RePoE export</a> of the game files. This site isn’t affiliated with or endorsed by Grinding Gear Games.</p>
+  <p>Mod and item data comes from the community <a href="https://repoe-fork.github.io/poe2/">RePoE export</a> of the game files, essence data from <a href="https://poe2db.tw">poe2db</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/3.0/">CC BY-NC-SA 3.0</a>) and prices from <a href="https://poe.ninja/poe2/economy">poe.ninja</a>. This site isn’t affiliated with or endorsed by Grinding Gear Games.</p>
 </footer>
 <script type="module" src="app.js"></script>
 </body>
