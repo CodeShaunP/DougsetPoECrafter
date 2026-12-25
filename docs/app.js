@@ -1,6 +1,9 @@
-import { familiesFor } from './mods.js';
+import { familiesFor, familyKey } from './mods.js';
 import { parseItem, ItemError } from './parse.js';
 import { analyze, bestTier, limitsFor } from './analyze.js';
+import { essenceFamilies, stateOf, workshop } from './craft.js';
+import { createBench } from './bench.js';
+import { $, button, el, join, money, odds, times } from './ui.js';
 
 const SAMPLE = `Item Class: Rings
 Rarity: Rare
@@ -24,29 +27,25 @@ Item Level: 79
 { Suffix Modifier "of the Penguin" (Tier: 7) \u2014 Elemental, Cold, Resistance }
 +15(11-15)% to Cold Resistance`;
 
-const $ = (id) => document.getElementById(id);
-const el = (tag, className, ...children) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children.filter((c) => c != null));
-  return node;
-};
-const button = (label, onClick, className = '') => {
-  const b = el('button', className, label);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-};
-
 let data;
 let item = null;
 let families = new Map();
 let targets = [];
 let source = '';
+let essences;
+let market;
+let shop = null;
+let bench = null;
+let basePrice = 5;
+let startOver = true;
+let routeId = 0;
+let routeTimer = 0;
+let lastRequest = '';
+const worker = new Worker('worker.js', { type: 'module' });
 
 function save() {
   try {
-    localStorage.setItem('crafter', JSON.stringify({ source, targets }));
+    localStorage.setItem('crafter', JSON.stringify({ source, targets, basePrice, startOver }));
   } catch { /* storage can be turned off; the page still works */ }
 }
 
@@ -62,8 +61,11 @@ function loadItem(text, wanted = []) {
   }
   source = text;
   families = familiesFor(data, item.base);
+  shop = workshop(data, essences, item, limitsFor(item));
+  essenceFamilies(shop, families).forEach((family, key) => families.set(key, family));
   targets = wanted.filter((t) => families.get(t.key)?.tiers[t.tier - 1]);
   render();
+  bench.open(shop, stateOf(item));
 }
 
 function clearItem() {
@@ -94,6 +96,7 @@ function describe(m) {
     tier ? `Tier ${tier}` : m.mod ? 'Doesn’t roll on this base normally' : 'Not in the current game data',
     m.fractured && 'fractured',
     m.desecrated && 'desecrated',
+    m.crafted && 'crafted',
   ].filter(Boolean).join(', ');
 }
 
@@ -126,7 +129,7 @@ function renderItem() {
 
 function tierLabel(mod, tier) {
   const numbers = mod.text.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)|\d[\d.]*/g)?.map((n) => n.replace(/[()]/g, '').replace(/(\d)-/, '$1–')) ?? [];
-  const locked = mod.level > item.level ? `, needs item level ${mod.level}` : '';
+  const locked = mod.level > item.level && !families.get(familyKey(mod))?.essence ? `, needs item level ${mod.level}` : '';
   return `Tier ${tier}${numbers.length ? `: ${numbers.join(' / ')}` : ''}${locked}`;
 }
 
@@ -159,7 +162,7 @@ function renderTargets() {
       });
       remove.setAttribute('aria-label', `Remove ${family.label}`);
       const row = el('div', 'row targets-row',
-        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Desecrated only') : null),
+        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Desecrated only') : family.essence ? el('span', 'meta', `Only from ${join([...new Set(shop.essences.filter((e) => family.tiers.includes(e.mod)).map((e) => e.name))], 'or')}`) : null),
         el('div', 'actions', select, remove));
       row.dataset.key = t.key;
       box.append(row);
@@ -223,10 +226,114 @@ function renderResult() {
   body.append(el('div', 'columns', wants, rest));
 }
 
+// ---- route ----
+const goalNames = (list) => join(list.map((i) => families.get(targets[i].key).label));
+const withOmens = (m) => [m.name, ...m.omens].join(' with ');
+
+function requestRoute() {
+  const panel = $('route');
+  const r = item && targets.length ? analyze(item, families, targets) : null;
+  panel.hidden = !r || !r.possible || r.finished;
+  $('bench').hidden = !item || item.flags.some((f) => f !== 'Unidentified');
+  if (panel.hidden) {
+    lastRequest = '';
+    routeId++;
+    clearTimeout(routeTimer);
+    bench.suggest(null);
+    return;
+  }
+  const canRestart = !item.mods.some((m) => m.fractured);
+  $('restart-row').hidden = !canRestart;
+  const price = canRestart && startOver ? basePrice : null;
+  const request = JSON.stringify([source, targets, price]);
+  if (request === lastRequest) return;
+  lastRequest = request;
+  bench.setBasePrice(basePrice);
+  bench.suggest(null);
+  const id = ++routeId;
+  $('route-body').replaceChildren(el('p', 'lead', 'Working out the cheapest route…'));
+  clearTimeout(routeTimer);
+  routeTimer = setTimeout(() => worker.postMessage({ type: 'route', id, source, targets, basePrice: price }), 250);
+}
+
+function renderRoute(route) {
+  const body = $('route-body');
+  const { prices } = market;
+  if (!route) {
+    const desecrated = targets.some((t) => families.get(t.key).desecrated);
+    body.replaceChildren(el('p', 'lead', desecrated
+      ? 'There’s no route to this yet. One of your mods only comes from desecration, which the route doesn’t cover.'
+      : 'There’s no route to this with the orbs, omens and essences covered here.'));
+    return;
+  }
+  if (!route.settled) {
+    body.replaceChildren(el('p', 'lead', 'This goal would take so many tries that there’s no useful estimate. Accept lower tiers for some mods, or allow starting over on a new base.'));
+    return;
+  }
+
+  const spread = route.half ? `Half the time it costs less than ${money(route.half, prices)}. One time in ten it costs more than ${money(route.nine, prices)}.` : 'It takes so many tries that luck could move this a long way.';
+  const steps = route.steps.map((s) => {
+    const result = [
+      s.gets.length ? `Gives ${goalNames(s.gets)}.` : s.kind === 'annul' ? 'Clears a mod you don’t want.' : s.kind === 'restart' ? 'Cheaper than fixing the item you have.' : s.kind === 'regal' || s.kind === 'alchemy' ? 'Makes the item Rare.' : 'Moves the item closer.',
+      s.loses.length ? `Costs you ${goalNames(s.loses)}.` : null,
+      s.otherwise && s.chance < 0.995 ? (s.otherwise.same ? 'If it misses, use another.' : `If it misses, the usual next move is ${withOmens(s.otherwise)}.`) : null,
+    ].filter(Boolean).join(' ');
+    return el('li', '', el('div', 'row', el('div', '', el('strong', '', withOmens(s)), el('span', 'meta', result)),
+      el('span', 'figures', el('span', '', odds(s.chance)), el('span', 'meta', `${money(s.price, prices)} each`))));
+  });
+  const options = el('table', '',
+    el('thead', '', el('tr', '', ...['Move', 'Chance it helps', 'Price', 'Average to finish'].map((h) => el('th', '', h)))),
+    el('tbody', '', ...route.next.map((o) => el('tr', '', el('td', '', withOmens(o)), el('td', '', odds(o.chance)), el('td', '', money(o.price, prices)), el('td', '', money(o.total, prices))))));
+
+  body.replaceChildren(
+    el('p', 'price', `About ${money(route.average, prices)} on average`),
+    el('p', 'lead', spread),
+    el('div', 'columns',
+      el('div', '', el('h3', '', 'The route, when each step works out'), el('ol', 'steps', ...steps)),
+      el('div', '',
+        el('h3', '', 'Best moves right now'), el('div', 'scroll', options),
+        route.uses.length ? el('h3', '', 'What you’d use on average') : null,
+        route.uses.length ? el('ul', 'uses', ...route.uses.slice(0, 10).map((u) => el('li', '', el('span', '', u.name), el('span', '', times(u.count))))) : null)),
+  );
+}
+
+let asked = 0;
+function askBench(state) {
+  asked++;
+  worker.postMessage({
+    type: 'suggest', id: routeId, ask: asked,
+    state: { rarity: state.rarity, mods: state.mods.map((m) => ({ mod: m.mod.id, side: m.mod.side, fractured: m.fractured, crafted: m.crafted })) },
+  });
+}
+
+worker.onmessage = ({ data: answer }) => {
+  if (answer.type === 'suggest') {
+    if (answer.ask === asked && !answer.failed) bench.suggest(answer);
+  } else if (answer.id === routeId) {
+    if (answer.failed) $('route-body').replaceChildren(el('p', 'lead', 'The route couldn’t be worked out for this item. Reload the page to try again.'));
+    else renderRoute(answer.route);
+    if (answer.route?.settled) bench.refresh();
+  }
+};
+
+$('base-price').addEventListener('change', () => {
+  const value = Number($('base-price').value);
+  if (value >= 0 && $('base-price').value !== '') basePrice = value;
+  $('base-price').value = basePrice;
+  save();
+  requestRoute();
+});
+$('start-over').addEventListener('change', () => {
+  startOver = $('start-over').checked;
+  save();
+  requestRoute();
+});
+
 function render() {
   renderItem();
   renderTargets();
   renderResult();
+  requestRoute();
   closeOptions();
   save();
 }
@@ -242,10 +349,10 @@ function matches() {
   return [...families.values()]
     .filter((f) => !targets.some((t) => t.key === f.key))
     .filter((f) => {
-      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''}`.toLowerCase();
+      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''} ${f.essence ? 'essence alloy' : ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     })
-    .sort((a, b) => a.desecrated - b.desecrated || a.side.localeCompare(b.side) || a.label.length - b.label.length);
+    .sort((a, b) => a.desecrated - b.desecrated || Boolean(a.essence) - Boolean(b.essence) || a.side.localeCompare(b.side) || a.label.length - b.label.length);
 }
 
 function closeOptions() {
@@ -274,7 +381,7 @@ function openOptions() {
   const hits = matches();
   options.replaceChildren(...hits.map((f, i) => {
     const best = bestTier(f, item.level);
-    const facts = [f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'desecrated only', best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
+    const facts = [f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'desecrated only', f.essence ? 'only from an essence or alloy' : best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
     const row = el('li', '', el('span', 'mod', f.label), el('span', 'meta', facts));
     row.id = `option-${i}`;
     row.setAttribute('role', 'option');
@@ -311,19 +418,41 @@ $('text').addEventListener('input', () => {
 });
 $('sample').addEventListener('click', () => loadItem(SAMPLE));
 
+const load = async (name) => {
+  const res = await fetch(name);
+  if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
+  return res.json();
+};
+
 try {
-  const res = await fetch('data.json');
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  data = await res.json();
+  [data, essences, market] = await Promise.all(['data.json', 'essences.json', 'prices.json'].map(load));
   $('version').textContent = `Path of Exile 2, game version ${data.version}`;
+  $('market').textContent = `Prices are from the ${market.league} league, updated ${new Date(market.updated).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}.`;
+  bench = createBench({
+    prices: market.prices,
+    ask: askBench,
+    isWanted: (mod) => targets.some((t) => {
+      const goal = families.get(t.key).tiers[t.tier - 1];
+      return familyKey(mod) === t.key && mod.level >= goal.level;
+    }),
+    tierText: (mod, short) => {
+      const tier = (families.get(familyKey(mod))?.tiers.indexOf(mod) ?? -1) + 1;
+      const label = tier ? `Tier ${tier}` : 'no tier';
+      return short ? label : `${mod.text.replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, '$1–$2').replace(/\n/g, ' / ')} (${label})`;
+    },
+  });
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem('crafter'));
   } catch { /* ignore unreadable saves */ }
+  if (saved?.basePrice >= 0) basePrice = saved.basePrice;
+  if (saved?.startOver === false) startOver = false;
+  $('base-price').value = basePrice;
+  $('start-over').checked = startOver;
   if ($('text').value.trim()) loadItem($('text').value);
   else if (saved?.source) loadItem(saved.source, saved.targets);
 } catch (error) {
   console.error(error);
-  $('error').textContent = 'The mod data didn’t load. Reload the page to try again.';
+  $('error').textContent = 'The site’s data didn’t load. Reload the page to try again.';
   $('error').hidden = false;
 }

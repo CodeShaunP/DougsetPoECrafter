@@ -15,6 +15,7 @@ export function limitsFor(item) {
 
 // Best tier (1-based) this item level can roll, or null when even the lowest tier is too high.
 export function bestTier(family, itemLevel) {
+  if (family.essence) return 1; // essences add their mod at any item level
   const index = family.tiers.findIndex((t) => t.level <= itemLevel);
   return index < 0 ? null : index + 1;
 }
@@ -54,7 +55,7 @@ export function analyze(item, families, targets) {
       row.status = current.mod.level >= goal.level ? 'done' : 'upgrade';
     }
     if (row.status !== 'done') {
-      if (goal.level > item.level) {
+      if (!family.essence && goal.level > item.level) {
         row.status = 'impossible';
         const best = bestTier(family, item.level);
         row.notes.push(

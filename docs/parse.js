@@ -16,6 +16,7 @@ function readHeader(line) {
     tier: m[4] ? Number(m[4]) : null,
     fractured: m[1].includes('Fractured'),
     desecrated: m[1].includes('Desecrated'),
+    crafted: m[1].includes('Crafted') || m[3] === 'of the Essence',
     lines: [],
   };
 }
@@ -87,6 +88,7 @@ export function parseItem(data, text) {
     } else if (current && line && !/^\(.*\)$/.test(line)) {
       if (/ \(fractured\)$/.test(line)) current.fractured = true;
       if (/ \(desecrated\)$/.test(line)) current.desecrated = true;
+      if (/ \(crafted\)$/.test(line)) current.crafted = true;
       current.lines.push(line.replace(/ \((fractured|desecrated|crafted)\)$/, '').replace(/ \u2014 Unscalable Value$/, ''));
     }
   }

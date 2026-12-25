@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '23 9 * * *' # once a day, to pick up game patches
+    - cron: '23 */3 * * *' # every three hours, for fresh prices and game patches
   workflow_dispatch:
 
 permissions:
@@ -33,6 +33,9 @@ jobs:
             echo "::warning::The latest game data failed to download or didn't pass the tests. Publishing the saved copy instead."
             git checkout -- docs/data.json
           fi
+      - name: Get current prices
+        if: github.event_name != 'pull_request'
+        run: npm run prices || echo "::warning::Prices couldn't be updated. Publishing the saved ones instead."
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:

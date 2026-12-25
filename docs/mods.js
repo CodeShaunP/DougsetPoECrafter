@@ -31,6 +31,8 @@ export function isEligible(mod, base) {
   return (mod.domain === base.domain || mod.domain === 'desecrated') && canSpawn(mod, new Set(base.tags));
 }
 
+export const labelOf = (mod) => mod.text.replace(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g, '#').replace(/\n/g, ' / ');
+
 // Families that can roll on this base. tiers[0] is Tier 1, the best.
 export function familiesFor(data, base) {
   const families = new Map();
@@ -44,9 +46,7 @@ export function familiesFor(data, base) {
   }
   for (const family of families.values()) {
     family.tiers.sort((a, b) => b.level - a.level);
-    family.label = family.tiers[0].text
-      .replace(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g, '#')
-      .replace(/\n/g, ' / ');
+    family.label = labelOf(family.tiers[0]);
   }
   return families;
 }
