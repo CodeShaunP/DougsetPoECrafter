@@ -2,9 +2,11 @@
 
 A website that helps craft items in Path of Exile 2. Paste an item, list the mods you want, and it shows what you have, what's missing, what's in the way, and whether the goal is possible on that item.
 
-## Host it on GitHub Pages
+## How it's hosted
 
-The site is the `docs` folder and has no build step. In the repository, open **Settings > Pages**, choose **Deploy from a branch**, then pick `main` and `/docs`. On a free GitHub plan the repository has to be public.
+GitHub Actions publishes the `docs` folder to GitHub Pages on every push to `main`, and once a day to pick up new game data. The tests have to pass first. If new game data fails them, the saved copy in `docs/data.json` is published instead.
+
+This needs one setting, once: in **Settings > Pages**, set **Source** to **GitHub Actions**. On a free GitHub plan the repository also has to be public.
 
 ## Work on it
 
