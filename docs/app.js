@@ -32,7 +32,7 @@ let item = null;
 let families = new Map();
 let targets = [];
 let source = '';
-let essences;
+let essences, weights;
 let market;
 let shop = null;
 let bench = null;
@@ -61,7 +61,8 @@ function loadItem(text, wanted = []) {
   }
   source = text;
   families = familiesFor(data, item.base);
-  shop = workshop(data, essences, item, limitsFor(item));
+  shop = workshop(data, essences, weights, item, limitsFor(item));
+  $('odds-note').textContent = oddsNote(shop);
   essenceFamilies(shop, families).forEach((family, key) => families.set(key, family));
   targets = wanted.filter((t) => families.get(t.key)?.tiers[t.tier - 1]);
   render();
@@ -256,6 +257,12 @@ function requestRoute() {
   routeTimer = setTimeout(() => worker.postMessage({ type: 'route', id, source, targets, basePrice: price }), 250);
 }
 
+function oddsNote({ entries, guessed }) {
+  if (guessed === entries.length) return 'The odds for this item are rough guesses, because the site has no measurements for it.';
+  const gap = guessed ? ` ${guessed} of the ${entries.length} mod tiers this item can roll haven’t been measured, so those are guesses.` : '';
+  return `The odds come from the Prohibited Library’s measurements, made before game version 1.0.${gap}`;
+}
+
 function renderRoute(route) {
   const body = $('route-body');
   const { prices } = market;
@@ -282,7 +289,7 @@ function renderRoute(route) {
       el('span', 'figures', el('span', '', odds(s.chance)), el('span', 'meta', `${money(s.price, prices)} each`))));
   });
   const options = el('table', '',
-    el('thead', '', el('tr', '', ...['Move', 'Chance it helps', 'Price', 'Average to finish'].map((h) => el('th', '', h)))),
+    el('thead', '', el('tr', '', ...['Move', 'Chance it gets you closer', 'Price', 'Average to finish'].map((h) => el('th', '', h)))),
     el('tbody', '', ...route.next.map((o) => el('tr', '', el('td', '', withOmens(o)), el('td', '', odds(o.chance)), el('td', '', money(o.price, prices)), el('td', '', money(o.total, prices))))));
 
   body.replaceChildren(
@@ -425,7 +432,7 @@ const load = async (name) => {
 };
 
 try {
-  [data, essences, market] = await Promise.all(['data.json', 'essences.json', 'prices.json'].map(load));
+  [data, essences, weights, market] = await Promise.all(['data.json', 'essences.json', 'weights.json', 'prices.json'].map(load));
   $('version').textContent = `Path of Exile 2, game version ${data.version}`;
   $('market').textContent = `Prices are from the ${market.league} league, updated ${new Date(market.updated).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}.`;
   bench = createBench({
