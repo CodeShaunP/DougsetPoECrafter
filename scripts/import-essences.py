@@ -68,6 +68,7 @@ for essence in source["essences"]:
 (DOCS / "essences.json").write_text(json.dumps({
     "source": "poe2db.tw via github.com/nullhex-io/craftbench",
     "license": "CC BY-NC-SA 3.0, https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "changes": "Matched to the mod ids in the game files and regrouped by essence. Left out unsupported items.",
     "essences": essences,
 }, separators=(",", ":")))
 print(f"{len(essences)} essences; rows without a match: {dict(skipped)}")

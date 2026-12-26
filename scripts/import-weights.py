@@ -1,7 +1,7 @@
 """Builds docs/weights.json: how likely each modifier is on each kind of item.
 
 The weights are the Prohibited Library's, read from the copy that Craftbench ships.
-They aren't covered by this project's or Craftbench's licence.
+The Library allows their use under CC BY-NC-SA 3.0, so keep the credit, license and changes in the output.
 
     git clone --depth 1 https://github.com/nullhex-io/craftbench
     python3 scripts/import-weights.py craftbench/data/craftdata.json
@@ -86,7 +86,10 @@ for row, bases in source["tiers"].items():
 
 (DOCS / "weights.json").write_text(json.dumps({
     "source": "Prohibited Library (https://discord.gg/3VxKY6gt7j), via github.com/nullhex-io/craftbench",
-    "note": "Community measurements made before game version 1.0. Not covered by this project's licence.",
+    "author": "Prohibited Library, compiled by Krakenbul",
+    "license": "CC BY-NC-SA 3.0, https://creativecommons.org/licenses/by-nc-sa/3.0/",
+    "changes": "Matched to the mod ids in the game files and regrouped by item type. Left out unmeasured mods and unsupported items. The weights themselves are unchanged from Craftbench's copy, which fills some gaps on a few weapon types with weights from similar weapons.",
+    "note": "Community measurements made before game version 1.0.",
     "weights": {key: weights[key] for key in sorted(weights)},
 }, separators=(",", ":")))
 print(dict(report), "unknown items:", unknown_items)

@@ -178,3 +178,11 @@ test('a step shows the chance of the mod it says it gives', () => {
   for (let i = 0; i < tries; i++) if (apply(shop, state, currency, [], random).mods.some((m) => m.mod === speed.goal)) hits++;
   assert.ok(Math.abs(step.chance - hits / tries) < 0.003, `${step.chance} promised, ${hits / tries} in play`);
 });
+
+test('borrowed data keeps its credit and license', () => {
+  for (const file of [weights, essences]) {
+    assert.match(file.license, /CC BY-NC-SA 3\.0/);
+    assert.ok(file.source && file.changes);
+  }
+  assert.match(weights.author, /Prohibited Library/);
+});
