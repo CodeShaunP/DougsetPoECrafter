@@ -6,16 +6,16 @@ import { essenceFamilies, stateOf, workshop } from './craft.js';
 import { explain, planner, solve } from './route.js';
 
 const load = async (name) => (await fetch(name)).json();
-const files = Promise.all([load('data.json'), load('essences.json'), load('prices.json')]);
+const files = Promise.all([load('data.json'), load('essences.json'), load('weights.json'), load('prices.json')]);
 let current = null;
 
 onmessage = async ({ data: message }) => {
   try {
-    const [data, essences, { prices }] = await files;
+    const [data, essences, weights, { prices }] = await files;
     if (message.type === 'route') {
       current = null;
       const item = parseItem(data, message.source);
-      const shop = workshop(data, essences, item, limitsFor(item));
+      const shop = workshop(data, essences, weights, item, limitsFor(item));
       const families = familiesFor(data, item.base);
       essenceFamilies(shop, families).forEach((f, key) => families.set(key, f));
       const goals = message.targets.map((t) => ({ goal: families.get(t.key).tiers[t.tier - 1] }));

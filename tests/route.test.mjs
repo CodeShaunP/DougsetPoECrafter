@@ -10,6 +10,7 @@ import { explain, planner, solve } from '../docs/route.js';
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url)));
 const data = read('../docs/data.json');
 const essences = read('../docs/essences.json');
+const weights = read('../docs/weights.json');
 const { prices } = read('../docs/prices.json');
 const items = read('./items.json');
 const NORMAL_RING = 'Item Class: Rings\nRarity: Normal\nRuby Ring\n--------\nItem Level: 82\n';
@@ -25,7 +26,7 @@ function dice(seed) {
 }
 function setup(text) {
   const item = parseItem(data, text);
-  const shop = workshop(data, essences, item, limitsFor(item));
+  const shop = workshop(data, essences, weights, item, limitsFor(item));
   const families = familiesFor(data, item.base);
   essenceFamilies(shop, families).forEach((f, k) => families.set(k, f));
   const goal = (label, tier) => {
@@ -138,4 +139,42 @@ test('goals only an essence can give, and goals nothing can give', () => {
   const desecrated = [...familiesFor(data, shop.base).values()].find((f) => f.desecrated);
   const none = planner(shop, [{ goal: desecrated.tiers[0] }], prices, 5);
   assert.equal(solve(none, none.shorten(state)), null);
+});
+
+test('measured odds are used where they exist, and guesses fill the gaps', () => {
+  const item = (itemClass, base) => setup(`Item Class: ${itemClass}\nRarity: Normal\n${base}\n--------\nItem Level: 82\n`).shop;
+  const table = weights.weights['Boots|str'];
+  const boots = item('Boots', 'Rough Greaves');
+  // A patch can add or rename mods before the measurements catch up, so leave some room.
+  assert.ok(boots.guessed < boots.entries.length / 5);
+  for (const { mod, weight } of boots.entries) if (mod.id in table) assert.equal(weight, table[mod.id]);
+  const bow = item('Bows', 'Crude Bow');
+  assert.ok(bow.guessed > 0 && bow.guessed < bow.entries.length / 3);
+  const jewel = item('Jewels', 'Ruby');
+  assert.equal(jewel.guessed, jewel.entries.length);
+  for (const { entries } of [boots, bow, jewel]) for (const e of entries) assert.ok(e.weight > 0);
+});
+
+test('measured weights still match the game data', () => {
+  const ids = new Set(data.mods.map((m) => m.id));
+  const used = Object.entries(weights.weights).flatMap(([key, table]) => {
+    assert.ok(data.bases[key.split('|')[0]], key);
+    return Object.keys(table);
+  });
+  assert.ok(used.filter((id) => ids.has(id)).length > used.length * 0.8);
+});
+
+test('a step shows the chance of the mod it says it gives', () => {
+  const { shop, goal, state } = setup('Item Class: Boots\nRarity: Normal\nRough Greaves\n--------\nItem Level: 82\n');
+  const speed = goal('35% increased Movement Speed', 1);
+  const plan = planner(shop, [speed], prices, 5);
+  const start = plan.shorten(state);
+  const [step] = explain(plan, solve(plan, start), 0, { runs: 0 }).steps;
+  assert.deepEqual(step.gets, [0]);
+  const currency = orb(step.name);
+  const random = dice(3);
+  const tries = 40000;
+  let hits = 0;
+  for (let i = 0; i < tries; i++) if (apply(shop, state, currency, [], random).mods.some((m) => m.mod === speed.goal)) hits++;
+  assert.ok(Math.abs(step.chance - hits / tries) < 0.003, `${step.chance} promised, ${hits / tries} in play`);
 });

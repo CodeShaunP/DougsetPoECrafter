@@ -359,12 +359,15 @@ export function explain(plan, solution, startId = 0, { runs = 2000, timeLimit = 
     const order = o.to.map((_, k) => k).sort((a, b) => gain(b) - gain(a));
     const forward = isRestart(o) || value[o.to[order[0]]] < value[id];
     const hit = order.find((k) => !been.has(o.to[k])) ?? order[0];
-    const worst = o.to.map((_, k) => k).filter((k) => value[o.to[k]] >= value[id] * (1 - 1e-6)).sort((a, b) => o.p[b] - o.p[a])[0];
+    const gets = states[o.to[hit]].goals.map((g, i) => (g === DONE && states[id].goals[i] !== DONE ? i : -1)).filter((i) => i >= 0);
+    // The chance has to be for what the step says it gives, not for any outcome that helps a little.
+    const works = (k) => (gets.length ? gets.every((i) => states[o.to[k]].goals[i] === DONE) : value[o.to[k]] < value[id] * (1 - 1e-6));
+    const worst = o.to.map((_, k) => k).filter((k) => !works(k)).sort((a, b) => o.p[b] - o.p[a])[0];
     const fallback = worst === undefined ? null : best[o.to[worst]];
     steps.push({
       ...label(o),
-      chance: helps(id, o),
-      gets: states[o.to[hit]].goals.map((g, i) => (g === DONE && states[id].goals[i] !== DONE ? i : -1)).filter((i) => i >= 0),
+      chance: o.to.reduce((sum, _, k) => sum + (works(k) ? o.p[k] : 0), 0) * (1 - o.stay),
+      gets,
       loses: states[id].goals.map((g, i) => (g === DONE && states[o.to[hit]].goals[i] !== DONE ? i : -1)).filter((i) => i >= 0),
       otherwise: o.stay > (worst === undefined ? 0 : o.p[worst] * (1 - o.stay)) ? { ...label(o), same: true } : fallback && { ...label(fallback), same: fallback.move === o.move },
     });

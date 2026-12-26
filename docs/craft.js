@@ -1,6 +1,6 @@
 // What each currency does to an item. Used by both the route finder and the practice bench.
 import { canSpawn, familyKey, labelOf } from './mods.js';
-import { weightOf } from './weights.js';
+import { guessWeight } from './weights.js';
 
 export const other = (side) => (side === 'prefix' ? 'suffix' : 'prefix');
 const SIDES = ['prefix', 'suffix'];
@@ -62,7 +62,7 @@ export function essenceFamilies(shop, families) {
 }
 
 /** Everything about a base that doesn't change while crafting. */
-export function workshop(data, essenceTable, item, limits) {
+export function workshop(data, essenceTable, weightTable, item, limits) {
   const { base, level } = item;
   const tags = new Set(base.tags);
   const families = new Map();
@@ -72,16 +72,18 @@ export function workshop(data, essenceTable, item, limits) {
     if (!families.has(key)) families.set(key, []);
     families.get(key).push(mod);
   }
+  const attributes = base.tags.find((t) => /^(str|dex|int)(_(dex|int))*_armour$/.test(t))?.replace('_armour', '') ?? '';
+  const measured = weightTable.weights[`${item.itemClass}|${attributes}`] ?? {};
   const entries = [];
   for (const tiers of families.values()) {
     tiers.sort((a, b) => b.level - a.level);
-    tiers.forEach((mod, i) => mod.level <= level && entries.push({ mod, weight: weightOf(mod, i + 1), first: false }));
+    tiers.forEach((mod, i) => mod.level <= level && entries.push({ mod, weight: measured[mod.id] ?? guessWeight(mod, i + 1), first: false }));
     // An orb's minimum level never removes a kind of mod completely: its best tier stays in.
     const best = entries.find((e) => e.mod === tiers.find((t) => t.level <= level));
     if (best) best.first = true;
   }
 
-  const attributes = base.tags.find((t) => /^(str|dex|int)(_(dex|int))*_armour$/.test(t))?.replace('_armour', '') ?? '';
+  const guessed = entries.filter((e) => !(e.mod.id in measured)).length;
   const keys = [`${item.itemClass}|${attributes}`, `${item.itemClass}|`, `Jewels|${item.baseName}`];
   const byId = new Map(data.mods.map((m) => [m.id, m]));
   const essences = [];
@@ -93,7 +95,7 @@ export function workshop(data, essenceTable, item, limits) {
       essences.push({ name, kind: upgrade ? 'essence' : 'swap', mod: byId.get(id), fractured: name === 'Essence of the Breach' });
     }
   }
-  return { item, base, level, limits, entries, essences, pools: new Map() };
+  return { item, base, level, limits, entries, guessed, essences, pools: new Map() };
 }
 
 /** Mods an orb with this minimum level can add. */
