@@ -1,6 +1,6 @@
 # Dougset PoE Crafter
 
-A website that helps craft items in Path of Exile 2. Paste an item, list the mods you want, and it shows what you have, what's missing, what's in the way, and whether the goal is possible on that item. Then it works out the cheapest route with odds and cost, shows your chance of finishing within a budget and what bad luck could cost, compares that with buying the item finished, and lets you try it on a practice bench.
+A website that helps craft items in Path of Exile 2. Paste an item, list the mods you want, and it shows what you have, what's missing, what's in the way, and whether the goal is possible on that item. Then it works out the cheapest route with odds and cost, shows your chance of finishing within a budget and what bad luck could cost, compares that with buying the item finished, and lets you try it on a practice bench. You can save crafts to come back to, or send someone a link to one.
 
 ## How it's hosted
 
@@ -24,6 +24,10 @@ Needs Node 22 or later, plus Python 3 for the local web server. There is nothing
 Weapons, armour, jewellery, quivers and jewels, from items copied in English with Ctrl+Alt+C. Desecrated mods, corrupted enchantments and mods that only come from an essence or alloy can be goals too.
 
 The route uses orbs, omens, essences, alloys, Fracturing Orbs, bones and Vaal Orbs. It leaves out Forgemarks, Altered Collarbones, the Essence of the Abyss and corrupting an item twice. The practice bench also has the Omen of Whittling.
+
+## Saved crafts and links
+
+There is no server, so saved crafts stay in the browser they were saved in. A share link carries the whole craft after the `#` in the address, which browsers don't send to the web host. It leaves out the budget and the price of a finished item. Goals are stored as the game's mod ids rather than tier numbers, so a patch that adds a tier doesn't change them. `docs/crafts.js` has the details.
 
 ## How good the numbers are
 

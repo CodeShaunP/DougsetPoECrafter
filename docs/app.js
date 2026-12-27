@@ -3,6 +3,7 @@ import { parseItem, ItemError } from './parse.js';
 import { analyze, bestTier, limitsFor } from './analyze.js';
 import { essenceFamilies, stateOf, workshop } from './craft.js';
 import { createBench } from './bench.js';
+import { fromLink, goalIds, goalsFrom, isLink, readCrafts, sameCraft, toLink, writeCrafts } from './crafts.js';
 import { budgetFor, chanceWithin, craftOrBuy } from './risk.js';
 import { $, button, el, join, money, odds, times } from './ui.js';
 
@@ -45,6 +46,12 @@ let runCosts = null;
 let buyPrice = null;
 let buyUnit = 'Divine Orb';
 let buyGoal = ''; // the item and goal that price was for
+let shelf = null; // the browser's storage, which can be turned off
+try {
+  shelf = localStorage;
+} catch { /* saving will say it didn't work */ }
+let craftId = null; // the saved craft that's open, if any
+let craftName = '';
 let shownRoute = null;
 let routeId = 0;
 let routeTimer = 0;
@@ -53,11 +60,13 @@ const worker = new Worker('worker.js', { type: 'module' });
 
 function save() {
   try {
-    localStorage.setItem('crafter', JSON.stringify({ source, targets, basePrice, startOver, budget, budgetUnit, buyPrice, buyUnit, buyGoal }));
+    localStorage.setItem('crafter', JSON.stringify({ source, targets, goals: goalIds(families, targets), basePrice, startOver, budget, budgetUnit, buyPrice, buyUnit, buyGoal, craftId, craftName }));
   } catch { /* storage can be turned off; the page still works */ }
+  keepSaved();
 }
 
-function loadItem(text, wanted = []) {
+/** Shows an item. Pass wanted as goals, or as a function that works them out from the mods the item can have. */
+function loadItem(text, wanted = [], craft = {}) {
   $('error').hidden = true;
   try {
     item = parseItem(data, text);
@@ -65,22 +74,27 @@ function loadItem(text, wanted = []) {
     if (!(error instanceof ItemError)) throw error;
     $('error').textContent = error.message;
     $('error').hidden = false;
-    return;
+    return false;
   }
   source = text;
+  craftId = craft.id || null;
+  craftName = craft.name || item.title;
+  $('craft-name').value = craftName;
   families = familiesFor(data, item.base);
   shop = workshop(data, essences, weights, item, limitsFor(item));
   $('odds-note').textContent = oddsNote(shop);
   essenceFamilies(shop, families).forEach((family, key) => families.set(key, family));
-  targets = wanted.filter((t) => families.get(t.key)?.tiers[t.tier - 1]);
+  targets = (typeof wanted === 'function' ? wanted(families) : wanted).filter((t) => families.get(t.key)?.tiers[t.tier - 1]);
   render();
   bench.open(shop, stateOf(item));
+  return true;
 }
 
 function clearItem() {
   item = null;
   source = '';
   targets = [];
+  craftId = null;
   $('text').value = '';
   render();
   $('text').focus();
@@ -467,13 +481,216 @@ $('start-over').addEventListener('change', () => {
   requestRoute();
 });
 
+// ---- saved crafts ----
+const currentCraft = () => ({
+  id: craftId,
+  name: craftName.trim() || item.title,
+  about: `${item.baseName}, item level ${item.level}`,
+  source,
+  goals: goalIds(families, targets),
+  basePrice, startOver, budget, budgetUnit, buyPrice, buyUnit,
+});
+
+/** Copies the latest changes into the open saved craft. */
+function keepSaved() {
+  if (!craftId || !item) return;
+  // Read the list again each time, because another tab may have changed it.
+  const crafts = readCrafts(shelf);
+  const index = crafts.findIndex((c) => c.id === craftId);
+  if (index < 0) craftId = null;
+  else {
+    crafts[index] = currentCraft();
+    if (!writeCrafts(shelf, crafts)) notify('Your browser is out of space, so the latest changes to this craft weren’t saved.');
+  }
+  renderCrafts();
+}
+
+function notify(...content) {
+  $('craft-note').replaceChildren(...content);
+}
+
+function addCraft(craft) {
+  const added = { ...craft, id: crypto.randomUUID() };
+  return writeCrafts(shelf, [added, ...readCrafts(shelf)]) ? added.id : null;
+}
+
+function saveCraft() {
+  const copy = Boolean(craftId);
+  const craft = currentCraft();
+  if (copy) craft.name = `${craft.name.slice(0, 73)} (copy)`;
+  const id = addCraft(craft);
+  if (!id) return notify('Your browser wouldn’t save this. Its storage may be full or turned off. You can still copy a link.');
+  craftId = id;
+  craftName = $('craft-name').value = craft.name;
+  save();
+  notify(copy ? 'Saved a copy. You’re now changing the copy.' : '');
+}
+
+/** Saves the item on the page before another one replaces it, unless it's saved already. Returns false if that failed. */
+function setAside(next) {
+  if (!item || craftId || (source === SAMPLE && !targets.length)) return '';
+  const craft = currentCraft();
+  if (sameCraft(craft, next) || readCrafts(shelf).some((c) => sameCraft(c, craft))) return '';
+  return addCraft(craft) ? ` “${craft.name}” was open and not saved, so it’s now in your saved crafts.` : false;
+}
+
+/** Shows a craft's item and goals. Returns how many goals the current game data no longer has, or null if the item can't be read. */
+function loadCraft(craft) {
+  let lost = 0;
+  const opened = loadItem(craft.source, () => {
+    const goals = goalsFrom(families, craft.goals);
+    lost = goals.lost;
+    // With goals missing, open it as a new craft so the saved one keeps them.
+    if (lost) craftId = null;
+    return goals.targets;
+  }, craft);
+  return opened ? lost : null;
+}
+
+/** Opens a saved craft, or a shared one, which has no id. */
+function openCraft(craft) {
+  const before = { basePrice, startOver, budget, budgetUnit };
+  const shared = !craft.id;
+  const aside = setAside(craft);
+  if (aside === false) {
+    notify('Opening this would replace an item that isn’t saved, and your browser wouldn’t save it. Press “Paste a different item” first if you don’t need it.');
+    return;
+  }
+  basePrice = craft.basePrice ?? basePrice;
+  startOver = craft.startOver;
+  if (!shared) ({ budget, budgetUnit } = craft);
+  const lost = loadCraft(craft);
+  if (lost === null) {
+    ({ basePrice, startOver, budget, budgetUnit } = before);
+    renderCrafts();
+    notify(`${shared ? 'The item in this link' : `“${craft.name}”`} can’t be opened. ${$('error').textContent}`);
+    $('error').hidden = true;
+    return;
+  }
+  if (!shared && !lost) {
+    // Showing a new goal clears the price of a finished item, so put this one back.
+    ({ buyPrice, buyUnit } = craft);
+    save();
+  }
+  fillSettings();
+  renderBuy(shownRoute);
+  notify([
+    shared ? 'This craft was shared with you. Save it to keep it.' : `Opened “${craft.name}”.`,
+    lost ? ` ${lost} of its mods can’t be on this item in the current game data, so ${lost === 1 ? 'it was' : 'they were'} left out.${shared ? '' : ' The saved craft hasn’t been changed.'}` : '',
+    aside,
+  ].join(''));
+}
+
+function deleteCraft(craft) {
+  const crafts = readCrafts(shelf);
+  const index = crafts.findIndex((c) => c.id === craft.id);
+  const wasOpen = craftId === craft.id;
+  if (index >= 0) {
+    [craft] = crafts.splice(index, 1);
+    if (!writeCrafts(shelf, crafts)) return notify('Your browser wouldn’t delete this craft.');
+  }
+  if (wasOpen) craftId = null;
+  save();
+  renderCrafts();
+  notify(`Deleted “${craft.name}”. `, button('Undo', () => {
+    const now = readCrafts(shelf);
+    now.splice(index, 0, craft);
+    if (!writeCrafts(shelf, now)) return notify('Your browser wouldn’t put this craft back.');
+    if (wasOpen && source === craft.source && !craftId) craftId = craft.id;
+    save();
+    renderCrafts();
+    notify(`“${craft.name}” is back.`);
+  }, 'quiet'));
+  $('craft-note').querySelector('button').focus();
+}
+
+async function copyLink() {
+  const link = toLink(currentCraft()).then((hash) => `${location.origin}${location.pathname}${hash}`);
+  const done = 'Link copied. It holds the item, your goal, the craft’s name and your base settings, but not your budget or the price of a finished one.';
+  try {
+    // Safari only allows this when the copy starts before the link is ready.
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': link.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+    notify(done);
+  } catch {
+    try {
+      const field = el('input');
+      field.readOnly = true;
+      field.value = await link;
+      field.setAttribute('aria-label', 'Link to this craft');
+      notify('Your browser didn’t allow copying, so copy the link from here:', field);
+      field.select();
+    } catch {
+      notify('This browser is too old to make links. Update it and try again.');
+    }
+  }
+}
+
+function renderCrafts() {
+  const crafts = readCrafts(shelf);
+  $('crafts').hidden = !item && !crafts.length;
+  $('craft-now').hidden = !item;
+  $('craft-save').textContent = craftId ? 'Save a copy' : 'Save';
+  $('craft-state').textContent = craftId ? 'Saved. Changes are kept as you make them.' : 'Not saved yet.';
+  $('craft-saved').hidden = !crafts.length;
+  $('craft-count').textContent = `Saved crafts (${crafts.length})`;
+  $('craft-list').replaceChildren(...crafts.map((c) => {
+    const open = c.id === craftId;
+    const show = button('Open', () => {
+      openCraft(c);
+      $('craft-name').focus({ preventScroll: true });
+    });
+    show.setAttribute('aria-label', `Open ${c.name}`);
+    const remove = button('Delete', () => deleteCraft(c));
+    remove.setAttribute('aria-label', `Delete ${c.name}`);
+    const goals = c.goals.length === 1 ? '1 mod wanted' : `${c.goals.length || 'no'} mods wanted`;
+    return el('li', 'row', el('div', '', el('span', 'craft-title', c.name), el('span', 'meta', `${c.about}, ${goals}`)),
+      el('div', 'actions', open ? el('span', 'status done', 'Open now') : show, remove));
+  }));
+}
+
+async function openLink() {
+  if (!isLink(location.hash)) return;
+  const craft = await fromLink(location.hash);
+  // Take the craft out of the address, so reloading keeps your changes instead of starting again.
+  history.replaceState(null, '', location.pathname + location.search);
+  if (craft) openCraft({ ...craft, id: '' });
+  else {
+    $('crafts').hidden = false;
+    notify('This share link is damaged or incomplete. Ask for it again, and check that all of it was copied.');
+  }
+}
+
+$('craft-save').addEventListener('click', saveCraft);
+$('craft-link').addEventListener('click', copyLink);
+$('craft-name').addEventListener('input', () => {
+  craftName = $('craft-name').value;
+  save();
+});
+// Another tab saved or deleted a craft.
+window.addEventListener('storage', (e) => {
+  if (!bench || (e.key !== 'crafts' && e.key !== null)) return;
+  if (craftId && !readCrafts(shelf).some((c) => c.id === craftId)) craftId = null;
+  renderCrafts();
+});
+
+function fillSettings() {
+  $('buy-price').value = buyPrice ?? '';
+  $('buy-unit').value = buyUnit;
+  $('budget').value = budget ?? '';
+  $('budget-unit').value = budgetUnit;
+  $('base-price').value = basePrice;
+  $('start-over').checked = startOver;
+}
+
 function render() {
+  notify();
   renderItem();
   renderTargets();
   renderResult();
   requestRoute();
   closeOptions();
   save();
+  renderCrafts();
 }
 
 // ---- mod search ----
@@ -589,14 +806,13 @@ try {
   if (saved?.budgetUnit === 'Exalted Orb') budgetUnit = saved.budgetUnit;
   if (saved?.buyPrice > 0 && saved.buyGoal) ({ buyPrice, buyGoal } = saved);
   if (saved?.buyUnit === 'Exalted Orb') buyUnit = saved.buyUnit;
-  $('buy-price').value = buyPrice ?? '';
-  $('buy-unit').value = buyUnit;
-  $('budget').value = budget ?? '';
-  $('budget-unit').value = budgetUnit;
-  $('base-price').value = basePrice;
-  $('start-over').checked = startOver;
+  fillSettings();
   if ($('text').value.trim()) loadItem($('text').value);
-  else if (saved?.source) loadItem(saved.source, saved.targets);
+  else if (saved?.source && saved.goals) loadCraft({ source: saved.source, goals: saved.goals, id: saved.craftId, name: saved.craftName });
+  else if (saved?.source) loadItem(saved.source, saved.targets); // kept before goals were stored as mod ids
+  renderCrafts();
+  window.addEventListener('hashchange', openLink);
+  await openLink();
 } catch (error) {
   console.error(error);
   $('error').textContent = 'The site’s data didn’t load. Reload the page to try again.';
