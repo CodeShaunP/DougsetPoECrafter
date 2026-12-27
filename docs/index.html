@@ -15,6 +15,23 @@
 </header>
 
 <main>
+  <section id="crafts" class="wide" aria-labelledby="crafts-title" hidden>
+    <h2 id="crafts-title">Save and share</h2>
+    <div id="craft-now">
+      <label for="craft-name">Name of this craft</label>
+      <input id="craft-name" maxlength="80" autocomplete="off">
+      <button type="button" id="craft-save">Save</button>
+      <button type="button" id="craft-link">Copy link</button>
+      <span id="craft-state" class="meta" role="status"></span>
+    </div>
+    <div id="craft-note" role="status"></div>
+    <details id="craft-saved" open hidden>
+      <summary id="craft-count"></summary>
+      <ul id="craft-list"></ul>
+      <p class="meta">Crafts are saved in this browser only. To open one on another device, send yourself its link.</p>
+    </details>
+  </section>
+
   <section id="item-panel" aria-labelledby="item-title">
     <h2 id="item-title">Your item</h2>
     <div id="paste">
