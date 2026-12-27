@@ -6,6 +6,7 @@ import { familiesFor, satisfies } from '../docs/mods.js';
 import { analyze, limitsFor } from '../docs/analyze.js';
 import { additions, apply, desecrate, essenceFamilies, OMENS, ORBS, poolAt, REVEAL, stateOf, whyNot, workshop } from '../docs/craft.js';
 import { explain, planner, solve } from '../docs/route.js';
+import { budgetFor, chanceWithin } from '../docs/risk.js';
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url)));
 const data = read('../docs/data.json');
@@ -119,13 +120,14 @@ for (const [title, text, wanted, basePrice, uses, cost = prices, runs = 1500] of
     assert.ok(solution.settled);
     const random = dice(3);
     const used = new Set();
-    let total = 0;
+    const played = [];
     for (let r = 0; r < runs; r++) {
+      let spent = 0;
       for (let s = state; ; ) {
         const short = plan.shorten(s);
         if (plan.isGoal(short)) break;
         const { move } = solution.best[solution.idOf(short)];
-        total += move.cost;
+        spent += move.cost;
         used.add(move.currency.kind);
         if (move.currency.kind === 'restart') s = { rarity: 'Normal', mods: [] };
         else {
@@ -133,14 +135,40 @@ for (const [title, text, wanted, basePrice, uses, cost = prices, runs = 1500] of
           s = apply(shop, s, move.currency, move.omens, random, plan.choose);
         }
       }
+      played.push(spent);
     }
+    const total = played.reduce((a, b) => a + b, 0);
     if (uses) assert.ok(used.has(uses), `never used ${uses}`);
     const ratio = total / runs / solution.value[0];
     assert.ok(ratio > 0.85 && ratio < 1.15, `played ${(total / runs).toFixed(1)}, promised ${solution.value[0].toFixed(1)}`);
     const shown = explain(plan, solution, 0, { random: dice(4) });
-    assert.ok(shown.half < shown.nine && shown.steps.length && shown.next.length);
+    assert.ok(shown.steps.length && shown.next.length);
+    // The budget odds have to hold up as well, not only the average.
+    for (const share of [0.5, 0.9, 0.95]) {
+      const budget = budgetFor(shown.costs, share);
+      const really = played.filter((c) => c <= budget).length / runs;
+      const promised = chanceWithin(shown.costs, budget);
+      assert.ok(Math.abs(really - promised) < 0.06, `a budget of ${budget.toFixed(1)} finished ${really}, promised ${promised}`);
+    }
   });
 }
+
+test('budget odds read the runs correctly', () => {
+  const costs = [1, 2, 2, 4, 10];
+  assert.deepEqual([0, 1, 2, 3, 10, 99].map((b) => chanceWithin(costs, b)), [0, 0.2, 0.6, 0.6, 1, 1]);
+  assert.deepEqual([0.01, 0.2, 0.5, 0.6, 0.8, 1].map((q) => budgetFor(costs, q)), [1, 1, 2, 2, 4, 10]);
+});
+
+test('tries that change nothing add to the spread, not only to the average', () => {
+  // One move that works one time in ten: finishing within ten tries is 1 - 0.9^10.
+  const move = { currency: { name: 'Test Orb', kind: 'test' }, omens: [], cost: 1 };
+  const step = { move, stay: 0.9, cost: 10, p: [1], to: [1] };
+  const solution = { states: [{ goals: [0] }, { goals: [2] }], options: [[step], []], value: [10, 0], best: [step, null], settled: true, priceOf: () => 10 };
+  const { costs } = explain({}, solution, 0, { runs: 20000, random: dice(5) });
+  assert.equal(costs[0], 1);
+  assert.ok(Math.abs(chanceWithin(costs, 10) - (1 - 0.9 ** 10)) < 0.015);
+  assert.ok(Math.abs(costs.reduce((a, b) => a + b, 0) / costs.length - 10) < 0.3);
+});
 
 test('goals only an essence can give, and goals nothing can give', () => {
   const { shop, goal, state } = setup(items.ArmourHighValueRareItem.replace(/\{ Suffix Modifier "of the Essence"[\s\S]*?(?=-{8})/, ''));

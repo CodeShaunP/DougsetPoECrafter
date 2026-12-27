@@ -3,6 +3,7 @@ import { parseItem, ItemError } from './parse.js';
 import { analyze, bestTier, limitsFor } from './analyze.js';
 import { essenceFamilies, stateOf, workshop } from './craft.js';
 import { createBench } from './bench.js';
+import { budgetFor, chanceWithin } from './risk.js';
 import { $, button, el, join, money, odds, times } from './ui.js';
 
 const SAMPLE = `Item Class: Rings
@@ -38,6 +39,9 @@ let shop = null;
 let bench = null;
 let basePrice = 5;
 let startOver = true;
+let budget = null;
+let budgetUnit = 'Divine Orb';
+let runCosts = null;
 let routeId = 0;
 let routeTimer = 0;
 let lastRequest = '';
@@ -45,7 +49,7 @@ const worker = new Worker('worker.js', { type: 'module' });
 
 function save() {
   try {
-    localStorage.setItem('crafter', JSON.stringify({ source, targets, basePrice, startOver }));
+    localStorage.setItem('crafter', JSON.stringify({ source, targets, basePrice, startOver, budget, budgetUnit }));
   } catch { /* storage can be turned off; the page still works */ }
 }
 
@@ -253,6 +257,7 @@ function requestRoute() {
   bench.setBasePrice(basePrice);
   bench.suggest(null);
   const id = ++routeId;
+  renderRisk(null);
   $('route-body').replaceChildren(el('p', 'lead', 'Working out the cheapest route. Hard goals can take up to half a minute…'));
   clearTimeout(routeTimer);
   routeTimer = setTimeout(() => worker.postMessage({ type: 'route', id, source, targets, basePrice: price }), 250);
@@ -262,6 +267,50 @@ function oddsNote({ entries, guessed }) {
   if (guessed === entries.length) return 'The odds for this item are rough guesses, because the site has no measurements for it.';
   const gap = guessed ? ` ${guessed} of the ${entries.length} mod tiers this item can roll haven’t been measured, so those are guesses.` : '';
   return `The odds come from the Prohibited Library’s measurements, made before game version 1.0.${gap}`;
+}
+
+/** Shows what luck could do to the cost, or hides that part when costs is null. */
+function renderRisk(costs, average) {
+  runCosts = costs;
+  $('risk').hidden = !costs;
+  if (!costs) return;
+  const { prices } = market;
+  const rows = [
+    ['Half the time', 0.5],
+    ['3 times in 4', 0.75],
+    ['9 times in 10', 0.9],
+    ['19 times in 20', 0.95],
+    ['99 times in 100', 0.99],
+  ].map(([label, share]) => el('tr', '', el('td', '', label), el('td', '', money(budgetFor(costs, share), prices))));
+  const unlucky = budgetFor(costs, 0.95);
+  $('risk-table').replaceChildren(
+    el('table', '',
+      el('thead', '', el('tr', '', ...['To finish this often', 'Have this much ready'].map((h) => el('th', '', h)))),
+      el('tbody', '', ...rows)),
+    el('p', 'meta', costs[0] === costs.at(-1)
+      ? 'Luck plays no part here. It costs the same every time.'
+      : `The unluckiest 1 in 20 cost ${money(unlucky, prices)} or more, which is ${(unlucky / average).toFixed(1)} times the average.`),
+  );
+  renderBudget();
+}
+
+function renderBudget() {
+  if (!runCosts) return;
+  const box = $('budget-answer');
+  if (!(budget > 0)) {
+    box.replaceChildren(el('p', 'meta', 'Enter what you’re willing to spend to see your chance of finishing.'));
+    return;
+  }
+  const { prices } = market;
+  const chance = chanceWithin(runCosts, budget * prices[budgetUnit]);
+  const percent = chance < 0.01 ? 'Less than 1%' : chance > 0.99 ? 'More than 99%' : `About ${Math.round(chance * 100)}%`;
+  box.replaceChildren(
+    el('p', 'price', `${percent} chance of finishing`),
+    el('p', 'meta', chance > 0.99
+      ? 'Only a very unlucky run would go over your budget.'
+      : 'If the money runs out first, it’s spent and the item isn’t finished.'),
+    el('p', 'meta', `This follows the route above, which is the cheapest on average, and comes from ${runCosts.length.toLocaleString('en')} practice runs using today’s prices. It counts new bases but not the item you already have.`),
+  );
 }
 
 function renderRoute(route) {
@@ -279,7 +328,6 @@ function renderRoute(route) {
     return;
   }
 
-  const spread = route.half ? `Half the time it costs less than ${money(route.half, prices)}. One time in ten it costs more than ${money(route.nine, prices)}.` : 'It takes so many tries that luck could move this a long way.';
   const steps = route.steps.map((s) => {
     const result = [
       s.gets.length ? `Gives ${goalNames(s.gets)}.` 
@@ -299,7 +347,7 @@ function renderRoute(route) {
 
   body.replaceChildren(...[
     el('p', 'price', `About ${money(route.average, prices)} on average`),
-    el('p', 'lead', spread),
+    route.costs ? el('p', 'lead', `Half the time it costs ${money(budgetFor(route.costs, 0.5), prices)} or less. One time in ten it costs ${money(budgetFor(route.costs, 0.9), prices)} or more.`) : el('p', 'lead', 'It takes so many tries that luck could move this a long way, and there’s no useful estimate for a budget.'),
     route.simplified ? el('p', 'lead', 'This leaves out fracturing and some uses of desecration, because checking them took too long for this goal. There may be a cheaper way.') : null,
     el('div', 'columns',
       el('div', '', el('h3', '', 'The route, when each step works out'), el('ol', 'steps', ...steps)),
@@ -308,6 +356,7 @@ function renderRoute(route) {
         route.uses.length ? el('h3', '', 'What you’d use on average') : null,
         route.uses.length ? el('ul', 'uses', ...route.uses.slice(0, 10).map((u) => el('li', '', el('span', '', u.name), el('span', '', times(u.count))))) : null)),
   ].filter(Boolean));
+  renderRisk(route.costs, route.average);
 }
 
 let asked = 0;
@@ -335,6 +384,17 @@ $('base-price').addEventListener('change', () => {
   $('base-price').value = basePrice;
   save();
   requestRoute();
+});
+$('budget').addEventListener('input', () => {
+  const value = Number($('budget').value);
+  budget = value > 0 ? value : null;
+  save();
+  renderBudget();
+});
+$('budget-unit').addEventListener('change', () => {
+  budgetUnit = $('budget-unit').value;
+  save();
+  renderBudget();
 });
 $('start-over').addEventListener('change', () => {
   startOver = $('start-over').checked;
@@ -460,6 +520,10 @@ try {
   } catch { /* ignore unreadable saves */ }
   if (saved?.basePrice >= 0) basePrice = saved.basePrice;
   if (saved?.startOver === false) startOver = false;
+  if (saved?.budget > 0) budget = saved.budget;
+  if (saved?.budgetUnit === 'Exalted Orb') budgetUnit = saved.budgetUnit;
+  $('budget').value = budget ?? '';
+  $('budget-unit').value = budgetUnit;
   $('base-price').value = basePrice;
   $('start-over').checked = startOver;
   if ($('text').value.trim()) loadItem($('text').value);
