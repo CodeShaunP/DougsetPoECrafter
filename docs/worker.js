@@ -22,12 +22,12 @@ onmessage = async ({ data: message }) => {
       const plan = planner(shop, goals, prices, message.basePrice);
       const solution = solve(plan, plan.shorten(stateOf(item)));
       if (solution?.settled) current = { data, plan, solution, id: message.id };
-      postMessage({ type: 'route', id: message.id, route: !solution ? null : solution.settled ? explain(plan, solution) : { settled: false } });
+      postMessage({ type: 'route', id: message.id, route: !solution ? null : solution.settled ? { ...explain(plan, solution), simplified: solution.simplified } : { settled: false } });
     } else if (message.type === 'suggest' && current?.id === message.id) {
       // The bench asks what the plan would do with the item as it is now.
       const byId = new Map(current.data.mods.map((m) => [m.id, m]));
       const mods = message.state.mods.map((m) => ({ ...m, mod: byId.get(m.mod) ?? { side: m.side, groups: [], type: '', level: 1 } }));
-      const short = current.plan.shorten({ rarity: message.state.rarity, mods });
+      const short = current.plan.shorten({ ...message.state, mods, enchant: byId.get(message.state.enchant) });
       const id = current.solution.idOf(short);
       const best = id === undefined ? null : current.solution.best[id];
       postMessage({

@@ -67,5 +67,24 @@ for (const [id, mod] of Object.entries(mods)) {
   });
 }
 
+// Corrupted enchantments don't use a prefix or suffix slot, and an item gets at most one.
+for (const [id, mod] of Object.entries(mods)) {
+  if (mod.generation_type !== 'corrupted' || !['item', 'misc'].includes(mod.domain) || !mod.text) continue;
+  if (!mod.spawn_weights.some((w) => w.weight > 0)) continue;
+  outMods.push({
+    id,
+    name: '',
+    text: plain(mod.text),
+    side: 'enchant',
+    level: mod.required_level,
+    type: mod.type,
+    groups: ['CorruptedEnchantment'],
+    domain: 'corrupted',
+    on: mod.domain, // the kind of base it goes on: "misc" is jewels
+    spawn: mod.spawn_weights.map((w) => [w.tag, w.weight > 0 ? 1 : 0]),
+    adds: [],
+  });
+}
+
 await writeFile(new URL('../docs/data.json', import.meta.url), JSON.stringify({ version, bases, mods: outMods }));
 console.log(`PoE2 ${version}: ${Object.values(bases).reduce((n, b) => n + Object.keys(b).length, 0)} bases, ${outMods.length} mods`);

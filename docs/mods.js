@@ -25,10 +25,10 @@ export function canSpawn(mod, tags) {
   return Boolean(hit && hit[1]);
 }
 
-export const familyKey = (mod) => `${mod.domain === 'desecrated' ? 'desecrated' : 'normal'}|${mod.side}|${mod.type}`;
+export const familyKey = (mod) => `${['desecrated', 'corrupted'].includes(mod.domain) ? mod.domain : 'normal'}|${mod.side}|${mod.type}`;
 
 export function isEligible(mod, base) {
-  return (mod.domain === base.domain || mod.domain === 'desecrated') && canSpawn(mod, new Set(base.tags));
+  return (mod.domain === base.domain || mod.domain === 'desecrated' || mod.on === base.domain) && canSpawn(mod, new Set(base.tags));
 }
 
 export const labelOf = (mod) => mod.text.replace(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g, '#').replace(/\n/g, ' / ');
@@ -40,7 +40,7 @@ export function familiesFor(data, base) {
     if (!isEligible(mod, base)) continue;
     const key = familyKey(mod);
     if (!families.has(key)) {
-      families.set(key, { key, side: mod.side, desecrated: mod.domain === 'desecrated', groups: mod.groups, tiers: [] });
+      families.set(key, { key, side: mod.side, desecrated: mod.domain === 'desecrated', enchant: mod.domain === 'corrupted', groups: mod.groups, tiers: [] });
     }
     families.get(key).tiers.push(mod);
   }

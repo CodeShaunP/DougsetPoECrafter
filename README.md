@@ -21,14 +21,16 @@ Needs Node 22 or later, plus Python 3 for the local web server. There is nothing
 
 ## What it covers
 
-Weapons, armour, jewellery, quivers and jewels, from items copied in English with Ctrl+Alt+C. Desecrated mods can be set as goals, but the route can't reach them.
+Weapons, armour, jewellery, quivers and jewels, from items copied in English with Ctrl+Alt+C. Desecrated mods and corrupted enchantments can be goals too.
 
-The route uses orbs, omens, essences and alloys. It leaves out fracturing, desecration, corruption and Forgemarks. The practice bench also has Fracturing Orbs and the Omen of Whittling.
+The route uses orbs, omens, essences, alloys, Fracturing Orbs, bones and Vaal Orbs. It leaves out Forgemarks, Altered Collarbones, the Essence of the Abyss and corrupting an item twice. The practice bench also has the Omen of Whittling.
 
 ## How good the numbers are
 
 - **Most odds are measured, but not all.** The game files say which mods can appear, not how likely they are. `docs/weights.json` holds the Prohibited Library's community measurements, made before game version 1.0, so some may have changed. Jewels, Grasping Mail and a few other bases have none, and some weapon mods are missing. `docs/weights.js` fills those gaps with a rough guess, and the page says how many.
 - **Costs follow from the odds.** The tests play the route on full items and check that the average cost is within 15% of what the site promised, using the same odds.
+- **Bones and Vaal Orbs use players' own counts.** The game doesn't publish these odds. How often a bone offers desecrated-only mods comes from one player's count of 563 reveals on rings, reported by [ExileDesk](https://exiledesk.com/en/blog/arcane-surge-desecrated-gloves/), and the site uses it for every item. Those mods are treated as equally likely, although they probably aren't. A Vaal Orb's four outcomes are treated as equally likely too, which matches players' tests.
+- **Very hard goals can be simplified.** If checking fracturing and every use of desecration takes too long, the page shows the route without them and says so.
 - **One rule is an assumption.** A Perfect Essence needs an open slot on its side, or the omen that removes a mod from that side.
 
 ## Credits

@@ -130,3 +130,17 @@ test('prefix and suffix limits', () => {
   const jewel = parseItem(data, 'Item Class: Jewels\nRarity: Normal\nRuby\n--------\nItem Level: 80\n');
   assert.deepEqual(limitsFor(jewel), { prefix: 2, suffix: 2 });
 });
+
+test('a corrupted enchantment counts as done, and only one fits', () => {
+  const text = 'Item Class: Gloves\nRarity: Normal\nStocky Mitts\n--------\nItem Level: 80\n--------\n+1 to Maximum Frenzy Charges (enchant)\n--------\nCorrupted\n';
+  const item = parseItem(data, text);
+  const families = familiesFor(data, item.base);
+  const [frenzy, other] = [...families.values()].filter((f) => f.enchant).sort((a, b) => /Frenzy/.test(b.label) - /Frenzy/.test(a.label));
+  assert.equal(analyze(item, families, [{ key: frenzy.key, tier: 1 }]).finished, true);
+  assert.match(analyze(item, families, [{ key: frenzy.key, tier: 1 }, { key: other.key, tier: 1 }]).problems[0], /only one enchantment/);
+  // An explicit mod of the same kind doesn't clash with it.
+  const belt = parseItem(data, 'Item Class: Belts\nRarity: Normal\nRawhide Belt\n--------\nItem Level: 80\n');
+  const life = [...familiesFor(data, belt.base).values()].filter((f) => /to maximum Life$/.test(f.label));
+  assert.equal(life.length, 2);
+  assert.equal(analyze(belt, familiesFor(data, belt.base), life.map((f) => ({ key: f.key, tier: 1 }))).possible, true);
+});

@@ -108,3 +108,4 @@ footer { padding-top: 16px; padding-bottom: 32px; }
   .targets-row { grid-template-columns: minmax(0, 1fr); }
   .actions select { flex: 1; min-width: 0; max-width: none; }
 }
+.reroll { margin-top: 12px; }

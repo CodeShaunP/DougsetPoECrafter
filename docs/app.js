@@ -85,6 +85,7 @@ function addTarget(key, tier) {
   render();
 }
 
+const SIDE_TITLES = { prefix: 'Prefixes', suffix: 'Suffixes', enchant: 'Corrupted enchantment' };
 const sideName = (side, n) => (side === 'prefix' ? (n === 1 ? 'prefix' : 'prefixes') : n === 1 ? 'suffix' : 'suffixes');
 const tierOf = (m) => {
   const index = families.get(m.family)?.tiers.indexOf(m.mod) ?? -1;
@@ -142,10 +143,10 @@ function renderTargets() {
   const box = $('targets');
   box.replaceChildren();
   if (!targets.length) box.append(el('p', 'meta', 'Search for each mod you want, or press Keep on the ones the item already has.'));
-  for (const side of ['prefix', 'suffix']) {
+  for (const side of ['prefix', 'suffix', 'enchant']) {
     const mine = targets.filter((t) => families.get(t.key).side === side);
     if (!mine.length) continue;
-    box.append(el('h3', '', el('span', '', side === 'prefix' ? 'Prefixes' : 'Suffixes'), el('span', '', `${mine.length} of ${limits[side]}`)));
+    box.append(el('h3', '', el('span', '', SIDE_TITLES[side]), el('span', '', `${mine.length} of ${limits[side] ?? 1}`)));
     for (const t of mine) {
       const family = families.get(t.key);
       const select = el('select', '');
@@ -163,7 +164,7 @@ function renderTargets() {
       });
       remove.setAttribute('aria-label', `Remove ${family.label}`);
       const row = el('div', 'row targets-row',
-        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Desecrated only') : family.essence ? el('span', 'meta', `Only from ${join([...new Set(shop.essences.filter((e) => family.tiers.includes(e.mod)).map((e) => e.name))], 'or')}`) : null),
+        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Only from desecration') : family.enchant ? el('span', 'meta', 'Only from a Vaal Orb') : family.essence ? el('span', 'meta', `Only from ${join([...new Set(shop.essences.filter((e) => family.tiers.includes(e.mod)).map((e) => e.name))], 'or')}`) : null),
         el('div', 'actions', select, remove));
       row.dataset.key = t.key;
       box.append(row);
@@ -207,7 +208,7 @@ function renderResult() {
     const has = w.current && w.status !== 'done' ? `The item has Tier ${tierOf(w.current) ?? 'unknown'}. ` : '';
     const note = has + w.notes.join(' ');
     wants.append(el('div', 'row',
-      el('div', '', el('span', 'mod', w.family.label), el('span', 'meta', `Tier ${w.tier}${w.tier > 1 ? ' or better' : ''}, ${w.family.side}`)),
+      el('div', '', el('span', 'mod', w.family.label), el('span', 'meta', `Tier ${w.tier}${w.tier > 1 ? ' or better' : ''}, ${w.family.enchant ? 'enchantment' : w.family.side}`)),
       el('span', `status ${w.status}`, WANT[w.status]),
       note ? el('div', 'note', note.trim()) : null));
   }
@@ -243,16 +244,14 @@ function requestRoute() {
     bench.suggest(null);
     return;
   }
-  const canRestart = !item.mods.some((m) => m.fractured);
-  $('restart-row').hidden = !canRestart;
-  const price = canRestart && startOver ? basePrice : null;
+  const price = startOver ? basePrice : null;
   const request = JSON.stringify([source, targets, price]);
   if (request === lastRequest) return;
   lastRequest = request;
   bench.setBasePrice(basePrice);
   bench.suggest(null);
   const id = ++routeId;
-  $('route-body').replaceChildren(el('p', 'lead', 'Working out the cheapest route…'));
+  $('route-body').replaceChildren(el('p', 'lead', 'Working out the cheapest route. Hard goals can take up to half a minute…'));
   clearTimeout(routeTimer);
   routeTimer = setTimeout(() => worker.postMessage({ type: 'route', id, source, targets, basePrice: price }), 250);
 }
@@ -267,10 +266,10 @@ function renderRoute(route) {
   const body = $('route-body');
   const { prices } = market;
   if (!route) {
-    const desecrated = targets.some((t) => families.get(t.key).desecrated);
-    body.replaceChildren(el('p', 'lead', desecrated
-      ? 'There’s no route to this yet. One of your mods only comes from desecration, which the route doesn’t cover.'
-      : 'There’s no route to this with the orbs, omens and essences covered here.'));
+    const enchant = targets.some((t) => families.get(t.key).enchant);
+    body.replaceChildren(el('p', 'lead', enchant && !startOver
+      ? 'There’s no sure route to this. A Vaal Orb usually misses the enchantment and the item can’t be changed afterwards, so allow starting over on a new base.'
+      : 'There’s no route to this with the currency covered here.'));
     return;
   }
   if (!route.settled) {
@@ -281,7 +280,11 @@ function renderRoute(route) {
   const spread = route.half ? `Half the time it costs less than ${money(route.half, prices)}. One time in ten it costs more than ${money(route.nine, prices)}.` : 'It takes so many tries that luck could move this a long way.';
   const steps = route.steps.map((s) => {
     const result = [
-      s.gets.length ? `Gives ${goalNames(s.gets)}.` : s.kind === 'annul' ? 'Clears a mod you don’t want.' : s.kind === 'restart' ? 'Cheaper than fixing the item you have.' : s.kind === 'regal' || s.kind === 'alchemy' ? 'Makes the item Rare.' : 'Moves the item closer.',
+      s.gets.length ? `Gives ${goalNames(s.gets)}.` 
+        : s.kind === 'fracture' ? 'Locks a random mod in place for good. The chance is for one that helps.'
+        : s.kind === 'annul' ? 'Clears a mod you don’t want.' : s.kind === 'restart' ? 'Cheaper than fixing the item you have.' : s.kind === 'regal' || s.kind === 'alchemy' ? 'Makes the item Rare.' : 'Moves the item closer.',
+      s.kind === 'desecrate' ? 'Reveal it at the Well of Souls and pick the best of the three.' : null,
+      s.kind === 'vaal' ? 'Do this last, because a miss ruins the item.' : null,
       s.loses.length ? `Costs you ${goalNames(s.loses)}.` : null,
       s.otherwise && s.chance < 0.995 ? (s.otherwise.same ? 'If it misses, use another.' : `If it misses, the usual next move is ${withOmens(s.otherwise)}.`) : null,
     ].filter(Boolean).join(' ');
@@ -292,16 +295,17 @@ function renderRoute(route) {
     el('thead', '', el('tr', '', ...['Move', 'Chance it gets you closer', 'Price', 'Average to finish'].map((h) => el('th', '', h)))),
     el('tbody', '', ...route.next.map((o) => el('tr', '', el('td', '', withOmens(o)), el('td', '', odds(o.chance)), el('td', '', money(o.price, prices)), el('td', '', money(o.total, prices))))));
 
-  body.replaceChildren(
+  body.replaceChildren(...[
     el('p', 'price', `About ${money(route.average, prices)} on average`),
     el('p', 'lead', spread),
+    route.simplified ? el('p', 'lead', 'This leaves out fracturing and some uses of desecration, because checking them took too long for this goal. There may be a cheaper way.') : null,
     el('div', 'columns',
       el('div', '', el('h3', '', 'The route, when each step works out'), el('ol', 'steps', ...steps)),
       el('div', '',
         el('h3', '', 'Best moves right now'), el('div', 'scroll', options),
         route.uses.length ? el('h3', '', 'What you’d use on average') : null,
         route.uses.length ? el('ul', 'uses', ...route.uses.slice(0, 10).map((u) => el('li', '', el('span', '', u.name), el('span', '', times(u.count))))) : null)),
-  );
+  ].filter(Boolean));
 }
 
 let asked = 0;
@@ -309,7 +313,7 @@ function askBench(state) {
   asked++;
   worker.postMessage({
     type: 'suggest', id: routeId, ask: asked,
-    state: { rarity: state.rarity, mods: state.mods.map((m) => ({ mod: m.mod.id, side: m.mod.side, fractured: m.fractured, crafted: m.crafted })) },
+    state: { rarity: state.rarity, corrupted: Boolean(state.corrupted), enchant: state.enchant?.id, mods: state.mods.map((m) => ({ mod: m.mod.id, side: m.mod.side, fractured: m.fractured, crafted: m.crafted, desecrated: m.desecrated })) },
   });
 }
 
@@ -356,10 +360,10 @@ function matches() {
   return [...families.values()]
     .filter((f) => !targets.some((t) => t.key === f.key))
     .filter((f) => {
-      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''} ${f.essence ? 'essence alloy' : ''}`.toLowerCase();
+      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''} ${f.enchant ? 'corrupted enchantment vaal' : ''} ${f.essence ? 'essence alloy' : ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     })
-    .sort((a, b) => a.desecrated - b.desecrated || Boolean(a.essence) - Boolean(b.essence) || a.side.localeCompare(b.side) || a.label.length - b.label.length);
+    .sort((a, b) => Boolean(a.enchant) - Boolean(b.enchant) || a.desecrated - b.desecrated || Boolean(a.essence) - Boolean(b.essence) || a.side.localeCompare(b.side) || a.label.length - b.label.length);
 }
 
 function closeOptions() {
@@ -388,7 +392,7 @@ function openOptions() {
   const hits = matches();
   options.replaceChildren(...hits.map((f, i) => {
     const best = bestTier(f, item.level);
-    const facts = [f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'desecrated only', f.essence ? 'only from an essence or alloy' : best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
+    const facts = [f.enchant ? 'Corrupted enchantment' : f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'only from desecration', f.enchant ? 'only from a Vaal Orb' : f.essence ? 'only from an essence or alloy' : best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
     const row = el('li', '', el('span', 'mod', f.label), el('span', 'meta', facts));
     row.id = `option-${i}`;
     row.setAttribute('role', 'option');

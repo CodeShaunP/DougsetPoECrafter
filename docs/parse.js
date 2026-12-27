@@ -104,7 +104,12 @@ export function parseItem(data, text) {
     return { ...f, mod, family: mod && familyKey(mod), text: f.lines.join('\n') };
   });
 
+  // Other enchantments, like an amulet's allocated passive, look the same but aren't in this list.
+  const enchants = lines.filter((l) => l.endsWith(' (enchant)')).map((l) => skeleton(l.replace(/ \(enchant\)$/, '')));
+  const enchant = data.mods.find((m) => m.domain === 'corrupted' && isEligible(m, base) && enchants.includes(skeleton(m.text))) ?? null;
+
   return {
+    enchant,
     itemClass, rarity, baseName, base, level, flags, allowed, mods,
     title: names.length > 1 ? names[0] : names[0] ?? baseName,
     // The game marks the item but older copies don't say which mod is fractured.
