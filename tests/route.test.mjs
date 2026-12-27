@@ -6,7 +6,7 @@ import { familiesFor, satisfies } from '../docs/mods.js';
 import { analyze, limitsFor } from '../docs/analyze.js';
 import { additions, apply, desecrate, essenceFamilies, OMENS, ORBS, poolAt, REVEAL, stateOf, whyNot, workshop } from '../docs/craft.js';
 import { explain, planner, solve } from '../docs/route.js';
-import { budgetFor, chanceWithin } from '../docs/risk.js';
+import { budgetFor, chanceWithin, craftOrBuy } from '../docs/risk.js';
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url)));
 const data = read('../docs/data.json');
@@ -157,6 +157,15 @@ test('budget odds read the runs correctly', () => {
   const costs = [1, 2, 2, 4, 10];
   assert.deepEqual([0, 1, 2, 3, 10, 99].map((b) => chanceWithin(costs, b)), [0, 0.2, 0.6, 0.6, 1, 1]);
   assert.deepEqual([0.01, 0.2, 0.5, 0.6, 0.8, 1].map((q) => budgetFor(costs, q)), [1, 1, 2, 2, 4, 10]);
+});
+
+test('craft or buy goes by the average, and calls small gaps too close', () => {
+  const costs = [1, 1, 1, 1, 46]; // averages 10, but usually costs 1
+  assert.deepEqual(craftOrBuy(10, costs, 5), { cheaper: 'buy', chance: 0.8 });
+  assert.deepEqual(craftOrBuy(10, costs, 50), { cheaper: 'craft', chance: 1 });
+  assert.equal(craftOrBuy(10, costs, 9).cheaper, 'close');
+  assert.equal(craftOrBuy(10, costs, 11).cheaper, 'close');
+  assert.equal(craftOrBuy(10, null, 50).chance, null);
 });
 
 test('tries that change nothing add to the spread, not only to the average', () => {

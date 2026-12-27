@@ -16,3 +16,16 @@ export function chanceWithin(costs, budget) {
 export function budgetFor(costs, share) {
   return costs[Math.max(0, Math.ceil(costs.length * share - 1e-9) - 1)];
 }
+
+// The tests hold the average cost to within 15% of what the route really costs in play,
+// so a gap smaller than that is too close to call.
+const CLOSE = 1.15;
+
+/**
+ * Compares crafting with buying a finished item: which one is cheaper on average, and the share
+ * of runs that cost no more than buying (null when there are no runs to count).
+ */
+export function craftOrBuy(average, costs, price) {
+  const cheaper = average * CLOSE < price ? 'craft' : price * CLOSE < average ? 'buy' : 'close';
+  return { cheaper, chance: costs && chanceWithin(costs, price) };
+}

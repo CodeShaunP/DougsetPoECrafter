@@ -3,7 +3,7 @@ import { parseItem, ItemError } from './parse.js';
 import { analyze, bestTier, limitsFor } from './analyze.js';
 import { essenceFamilies, stateOf, workshop } from './craft.js';
 import { createBench } from './bench.js';
-import { budgetFor, chanceWithin } from './risk.js';
+import { budgetFor, chanceWithin, craftOrBuy } from './risk.js';
 import { $, button, el, join, money, odds, times } from './ui.js';
 
 const SAMPLE = `Item Class: Rings
@@ -42,6 +42,10 @@ let startOver = true;
 let budget = null;
 let budgetUnit = 'Divine Orb';
 let runCosts = null;
+let buyPrice = null;
+let buyUnit = 'Divine Orb';
+let buyGoal = ''; // the item and goal that price was for
+let shownRoute = null;
 let routeId = 0;
 let routeTimer = 0;
 let lastRequest = '';
@@ -49,7 +53,7 @@ const worker = new Worker('worker.js', { type: 'module' });
 
 function save() {
   try {
-    localStorage.setItem('crafter', JSON.stringify({ source, targets, basePrice, startOver, budget, budgetUnit }));
+    localStorage.setItem('crafter', JSON.stringify({ source, targets, basePrice, startOver, budget, budgetUnit, buyPrice, buyUnit, buyGoal }));
   } catch { /* storage can be turned off; the page still works */ }
 }
 
@@ -239,6 +243,13 @@ const goalNames = (list) => join(list.map((i) => families.get(targets[i].key).la
 const withOmens = (m) => [m.name, ...m.omens].join(' with ');
 
 function requestRoute() {
+  // A price only fits the item it was looked up for, so a new goal needs a new price.
+  const goal = JSON.stringify([source, targets]);
+  if (goal !== buyGoal) {
+    buyGoal = goal;
+    buyPrice = null;
+    $('buy-price').value = '';
+  }
   const panel = $('route');
   const r = item && targets.length ? analyze(item, families, targets) : null;
   panel.hidden = !r || !r.possible || r.finished;
@@ -258,6 +269,7 @@ function requestRoute() {
   bench.suggest(null);
   const id = ++routeId;
   renderRisk(null);
+  renderBuy(null);
   $('route-body').replaceChildren(el('p', 'lead', 'Working out the cheapest route. Hard goals can take up to half a minute…'));
   clearTimeout(routeTimer);
   routeTimer = setTimeout(() => worker.postMessage({ type: 'route', id, source, targets, basePrice: price }), 250);
@@ -294,6 +306,8 @@ function renderRisk(costs, average) {
   renderBudget();
 }
 
+const percent = (chance) => (chance < 0.01 ? 'Less than 1%' : chance > 0.99 ? 'More than 99%' : `About ${Math.round(chance * 100)}%`);
+
 function renderBudget() {
   if (!runCosts) return;
   const box = $('budget-answer');
@@ -303,14 +317,53 @@ function renderBudget() {
   }
   const { prices } = market;
   const chance = chanceWithin(runCosts, budget * prices[budgetUnit]);
-  const percent = chance < 0.01 ? 'Less than 1%' : chance > 0.99 ? 'More than 99%' : `About ${Math.round(chance * 100)}%`;
   box.replaceChildren(
-    el('p', 'price', `${percent} chance of finishing`),
+    el('p', 'price', `${percent(chance)} chance of finishing`),
     el('p', 'meta', chance > 0.99
       ? 'Only a very unlucky run would go over your budget.'
       : 'If the money runs out first, it’s spent and the item isn’t finished.'),
     el('p', 'meta', `This follows the route above, which is the cheapest on average, and comes from ${runCosts.length.toLocaleString('en')} practice runs using today’s prices. It counts new bases but not the item you already have.`),
   );
+}
+
+const BUY_TITLES = {
+  craft: 'Crafting is cheaper on average',
+  buy: 'Buying is cheaper on average',
+  close: 'Too close to call',
+};
+
+/** Compares the route with buying the item finished, or hides that part when route is null. */
+function renderBuy(route) {
+  shownRoute = route;
+  $('buy').hidden = !route;
+  if (!route) return;
+  const box = $('buy-answer');
+  if (!buyPrice) {
+    box.replaceChildren(el('p', 'meta', 'Enter what a similar finished item sells for to see whether crafting is worth it.'));
+    return;
+  }
+  const { prices } = market;
+  const { average, costs } = route;
+  const price = buyPrice * prices[buyUnit];
+  const { cheaper, chance } = craftOrBuy(average, costs, price);
+  const gap = `Crafting costs about ${money(average, prices)} on average`;
+  const lead = {
+    craft: `${gap}, which is ${money(price - average, prices)} less than buying.`,
+    buy: `${gap}, which is ${money(average - price, prices)} more than buying.`,
+    close: `${gap}, and this estimate isn’t exact enough to separate the two. Buying is the safer choice, because the price is certain.`,
+  }[cheaper];
+  // With no luck involved, the average already says it all.
+  const luck = chance !== null && costs[0] !== costs.at(-1);
+  // A few very unlucky runs can pull the average to the other side of what usually happens.
+  const twist = cheaper === 'buy' && chance > 0.5 ? ' Crafting usually wins, but bad luck costs enough to outweigh that.'
+    : cheaper === 'craft' && chance < 0.5 ? ' Crafting usually loses, but the lucky runs save enough to make up for it.' : '';
+  box.replaceChildren(...[
+    el('p', 'price', BUY_TITLES[cheaper]),
+    el('p', 'lead', lead),
+    luck && el('p', 'lead', `${percent(chance)} of practice runs cost no more than buying.${twist}`),
+    // Starting on a new base leaves the item you have alone.
+    route.steps[0]?.kind !== 'restart' && el('p', 'meta', 'Crafting also uses up the item you have now. If you could sell it instead, take its value off the price you enter.'),
+  ].filter(Boolean));
 }
 
 function renderRoute(route) {
@@ -357,6 +410,7 @@ function renderRoute(route) {
         route.uses.length ? el('ul', 'uses', ...route.uses.slice(0, 10).map((u) => el('li', '', el('span', '', u.name), el('span', '', times(u.count))))) : null)),
   ].filter(Boolean));
   renderRisk(route.costs, route.average);
+  renderBuy(route);
 }
 
 let asked = 0;
@@ -395,6 +449,17 @@ $('budget-unit').addEventListener('change', () => {
   budgetUnit = $('budget-unit').value;
   save();
   renderBudget();
+});
+$('buy-price').addEventListener('input', () => {
+  const value = Number($('buy-price').value);
+  buyPrice = value > 0 ? value : null;
+  save();
+  renderBuy(shownRoute);
+});
+$('buy-unit').addEventListener('change', () => {
+  buyUnit = $('buy-unit').value;
+  save();
+  renderBuy(shownRoute);
 });
 $('start-over').addEventListener('change', () => {
   startOver = $('start-over').checked;
@@ -522,6 +587,10 @@ try {
   if (saved?.startOver === false) startOver = false;
   if (saved?.budget > 0) budget = saved.budget;
   if (saved?.budgetUnit === 'Exalted Orb') budgetUnit = saved.budgetUnit;
+  if (saved?.buyPrice > 0 && saved.buyGoal) ({ buyPrice, buyGoal } = saved);
+  if (saved?.buyUnit === 'Exalted Orb') buyUnit = saved.buyUnit;
+  $('buy-price').value = buyPrice ?? '';
+  $('buy-unit').value = buyUnit;
   $('budget').value = budget ?? '';
   $('budget-unit').value = budgetUnit;
   $('base-price').value = basePrice;
