@@ -47,6 +47,23 @@
   <section id="route" class="wide" aria-labelledby="route-title" hidden>
     <h2 id="route-title">Cheapest route</h2>
     <div id="route-body" aria-live="polite"></div>
+    <div id="risk" hidden>
+      <h3>Budget and risk</h3>
+      <div class="columns">
+        <div>
+          <div class="budget">
+            <label for="budget">Your budget</label>
+            <input type="number" id="budget" min="0" step="any" inputmode="decimal">
+            <select id="budget-unit" aria-label="Currency of your budget">
+              <option value="Exalted Orb">exalted</option>
+              <option value="Divine Orb">divine</option>
+            </select>
+          </div>
+          <div id="budget-answer" aria-live="polite"></div>
+        </div>
+        <div id="risk-table"></div>
+      </div>
+    </div>
     <div id="restart-row">
       <label><input type="checkbox" id="start-over"> Start over on a new base when that’s cheaper</label>
       <label>A new base costs <input type="number" id="base-price" min="0" step="any" inputmode="decimal"> exalted</label>

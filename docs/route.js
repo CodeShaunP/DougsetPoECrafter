@@ -525,7 +525,7 @@ function price(best, value, stop, tolerance = 1e-6, sweeps = 400000) {
 }
 
 /** Turns a solved plan into what the page shows. */
-export function explain(plan, solution, startId = 0, { runs = 2000, timeLimit = 1500, random = Math.random } = {}) {
+export function explain(plan, solution, startId = 0, { runs = 5000, timeLimit = 2500, random = Math.random } = {}) {
   const { states, options, value, best, priceOf } = solution;
   const isRestart = (o) => o.move.currency.kind === 'restart';
   const helps = (id, o) => o.to.reduce((sum, t, k) => sum + (value[t] < value[id] * (1 - 1e-6) ? o.p[k] : 0), 0) * (1 - o.stay);
@@ -576,7 +576,9 @@ export function explain(plan, solution, startId = 0, { runs = 2000, timeLimit = 
     for (let guard = 0; best[id]; guard++) {
       if ((guard & 1023) === 1023 && Date.now() > stop) { cost = NaN; break; }
       const o = best[id];
-      cost += o.cost; // already includes the tries where nothing changed
+      // Tries where nothing changed still cost money, and how many there are is luck too.
+      const tries = o.stay > 0 ? 1 + Math.floor(Math.log(1 - random()) / Math.log(o.stay)) : 1;
+      cost += tries * o.move.cost;
       const name = [o.move.currency.name, ...o.move.omens.map((x) => x.name)];
       for (const x of name) uses.set(x, (uses.get(x) ?? 0) + 1 / (1 - o.stay));
       let roll = random();
@@ -587,12 +589,10 @@ export function explain(plan, solution, startId = 0, { runs = 2000, timeLimit = 
     if (!Number.isNaN(cost)) costs.push(cost);
   }
   costs.sort((a, b) => a - b);
-  const at = (q) => costs[Math.min(costs.length - 1, Math.floor(costs.length * q))];
   const enough = costs.length >= 200;
   return {
     average: value[startId],
-    half: enough ? at(0.5) : null,
-    nine: enough ? at(0.9) : null,
+    costs: enough ? costs : null, // what each run cost, cheapest first
     uses: enough ? [...uses].map(([name, n]) => ({ name, count: n / costs.length })).sort((a, b) => b.count - a.count) : [],
     next,
     steps,
