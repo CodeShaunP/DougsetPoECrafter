@@ -54,6 +54,30 @@ function identify(data, base, found) {
   return hits[0] ?? null;
 }
 
+/** The parts of the item the crafter doesn't use but the game shows: armour, damage, runes, implicits and so on. */
+function readCard(lines, divider) {
+  const card = { properties: [], requires: '', enchants: [], runes: [], implicits: [], skills: [] };
+  let section = 0;
+  let header = '';
+  for (const line of lines.slice(divider)) {
+    if (/^-{4,}$/.test(line)) {
+      section++;
+      header = '';
+    } else if (HEADER.test(line)) header = line;
+    else if (/^Requires: /.test(line)) card.requires = line.slice(10);
+    else if (/ \(enchant\)$/.test(line)) card.enchants.push(line.replace(/ \(enchant\)$/, ''));
+    else if (/ \(rune\)$/.test(line)) card.runes.push(line.replace(/ \(rune\)$/, ''));
+    else if (/^Grants Skill: /.test(line)) card.skills.push(line);
+    else if (/Implicit Modifier/.test(header)) {
+      if (line && !/^\(.*\)$/.test(line)) card.implicits.push(line.replace(/ \(implicit\)$/, '').replace(/ \u2014 Unscalable Value$/, ''));
+    } else if (section === 1 && !/^(Item Level|Sockets): /.test(line)) {
+      const property = line.match(/^([^:]+): (.+)$/);
+      if (property) card.properties.push([property[1], property[2]]);
+    }
+  }
+  return card;
+}
+
 export function parseItem(data, text) {
   const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim());
   const field = (label) => lines.find((l) => l.startsWith(`${label}: `))?.slice(label.length + 2);
@@ -113,6 +137,7 @@ export function parseItem(data, text) {
   return {
     enchant,
     itemClass, rarity, baseName, base, level, flags, allowed, mods,
+    card: readCard(lines, divider < 0 ? lines.length : divider),
     title: names.length > 1 ? names[0] : names[0] ?? baseName,
     // The game marks the item but older copies don't say which mod is fractured.
     unknownFracture: lines.includes('Fractured Item') && !mods.some((m) => m.fractured),

@@ -5,6 +5,7 @@ import { essenceFamilies, stateOf, workshop } from './craft.js';
 import { createBench } from './bench.js';
 import { fromLink, goalIds, goalsFrom, isLink, readCrafts, sameCraft, toLink, writeCrafts } from './crafts.js';
 import { budgetFor, chanceWithin, craftOrBuy } from './risk.js';
+import { cardNote, itemCard, modText, rolled, setWords } from './card.js';
 import { $, button, el, join, money, odds, times } from './ui.js';
 
 const SAMPLE = `Item Class: Rings
@@ -116,10 +117,10 @@ const tierOf = (m) => {
   return index < 0 ? null : index + 1;
 };
 
-function describe(m) {
+function describe(m, withTier = true) {
   const tier = tierOf(m);
   return [
-    tier ? `Tier ${tier}` : m.mod ? 'Doesn’t roll on this base normally' : 'Not in the current game data',
+    tier ? withTier && `Tier ${tier}` : m.mod ? 'Doesn’t roll on this base normally' : 'Not in the current game data',
     m.fractured && 'fractured',
     m.desecrated && 'desecrated',
     m.crafted && 'crafted',
@@ -132,24 +133,15 @@ function renderItem() {
   box.hidden = !item;
   if (!item) return;
   const limits = limitsFor(item);
-  box.className = item.rarity;
   const names = item.title.includes(item.baseName) ? [item.title] : [item.title, item.baseName];
-  box.replaceChildren(
-    el('div', 'name', ...names.map((n) => el('span', '', n))),
-    el('p', 'facts', [`Item level ${item.level}`, item.rarity, ...item.flags].join(' · ')),
-  );
-  for (const side of ['prefix', 'suffix']) {
-    const mods = item.mods.filter((m) => m.side === side);
-    box.append(el('h3', '', el('span', '', side === 'prefix' ? 'Prefixes' : 'Suffixes'), el('span', '', `${mods.length} of ${limits[side]}`)));
-    for (const m of mods) {
-      const wanted = targets.some((t) => t.key === m.family);
-      const tier = tierOf(m);
-      const text = m.text.replace(/([\d.,]+)\([^)]*\)/g, '$1');
-      const keep = tier && !wanted ? button('Keep', () => addTarget(m.family, tier)) : null;
-      keep?.setAttribute('aria-label', `Keep ${text}`);
-      box.append(el('div', 'row', el('div', '', el('span', 'mod', text), el('span', 'meta', describe(m))), keep));
-    }
-  }
+  const mods = [...item.mods].sort((a, b) => a.side.localeCompare(b.side)).map((m) => {
+    const tier = tierOf(m);
+    const text = rolled(m.text);
+    const keep = tier && !targets.some((t) => t.key === m.family) ? button('Keep', () => addTarget(m.family, tier)) : null;
+    keep?.setAttribute('aria-label', `Keep ${text}`);
+    return { ...m, tier, text, notes: describe(m, false), action: keep };
+  });
+  box.replaceChildren(itemCard(item, { names, rarity: item.rarity, mods, flags: item.flags, full: true }), cardNote(mods, limits));
   box.append(el('div', 'item-foot', button('Paste a different item', clearItem, 'quiet')));
 }
 
@@ -188,7 +180,7 @@ function renderTargets() {
       });
       remove.setAttribute('aria-label', `Remove ${family.label}`);
       const row = el('div', 'row targets-row',
-        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Only from desecration') : family.enchant ? el('span', 'meta', 'Only from a Vaal Orb') : family.essence ? el('span', 'meta', `Only from ${join(sourcesOf(family), 'or')}`) : null),
+        el('div', '', modText(family.label, family.tiers[0]), family.desecrated ? el('span', 'meta', 'Only from desecration') : family.enchant ? el('span', 'meta', 'Only from a Vaal Orb') : family.essence ? el('span', 'meta', `Only from ${join(sourcesOf(family), 'or')}`) : null),
         el('div', 'actions', select, remove));
       row.dataset.key = t.key;
       box.append(row);
@@ -232,7 +224,7 @@ function renderResult() {
     const has = w.current && w.status !== 'done' ? `The item has Tier ${tierOf(w.current) ?? 'unknown'}. ` : '';
     const note = has + w.notes.join(' ');
     wants.append(el('div', 'row',
-      el('div', '', el('span', 'mod', w.family.label), el('span', 'meta', `Tier ${w.tier}${w.tier > 1 ? ' or better' : ''}, ${w.family.enchant ? 'enchantment' : w.family.side}`)),
+      el('div', '', modText(w.family.label, w.family.tiers[0]), el('span', 'meta', `Tier ${w.tier}${w.tier > 1 ? ' or better' : ''}, ${w.family.enchant ? 'enchantment' : w.family.side}`)),
       el('span', `status ${w.status}`, WANT[w.status]),
       note ? el('div', 'note', note.trim()) : null));
   }
@@ -241,7 +233,7 @@ function renderResult() {
   if (!r.extras.length) rest.append(el('p', 'meta', 'Nothing else.'));
   for (const e of r.extras) {
     rest.append(el('div', 'row',
-      el('div', '', el('span', 'mod', e.mod.text.replace(/([\d.,]+)\([^)]*\)/g, '$1')), el('span', 'meta', `${describe(e.mod)}, ${e.mod.side}`)),
+      el('div', '', modText(rolled(e.mod.text), e.mod.mod), el('span', 'meta', `${describe(e.mod)}, ${e.mod.side}`)),
       el('span', `status ${e.reason}`, EXTRA[e.reason]),
       e.reason === 'clash' ? el('div', 'note', `It blocks “${e.clashWith}”.`) : null));
   }
@@ -737,7 +729,7 @@ function openOptions() {
   options.replaceChildren(...hits.map((f, i) => {
     const best = bestTier(f, item.level);
     const facts = [f.enchant ? 'Corrupted enchantment' : f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'only from desecration', f.enchant ? 'only from a Vaal Orb' : f.essence ? `only from ${join(sourcesOf(f), 'or')}` : best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
-    const row = el('li', '', el('span', 'mod', f.label), el('span', 'meta', facts));
+    const row = el('li', '', modText(f.label, f.tiers[0]), el('span', 'meta', facts));
     row.id = `option-${i}`;
     row.setAttribute('role', 'option');
     row.addEventListener('mousedown', (e) => e.preventDefault());
@@ -781,8 +773,10 @@ const load = async (name) => {
 
 try {
   [data, essences, weights, market] = await Promise.all(['data.json', 'essences.json', 'weights.json', 'prices.json'].map(load));
+  setWords(data.words);
   $('version').textContent = `Path of Exile 2, game version ${data.version}`;
   $('market').textContent = `Prices are from the ${market.league} league, updated ${new Date(market.updated).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}.`;
+  const benchTier = (mod) => (families.get(familyKey(mod))?.tiers.indexOf(mod) ?? -1) + 1 || null;
   bench = createBench({
     prices: market.prices,
     ask: askBench,
@@ -790,10 +784,11 @@ try {
       const goal = families.get(t.key).tiers[t.tier - 1];
       return satisfies(mod, goal);
     }),
-    tierText: (mod, short) => {
-      const tier = (families.get(familyKey(mod))?.tiers.indexOf(mod) ?? -1) + 1;
+    tierOf: benchTier,
+    tierText: (mod) => {
+      const tier = benchTier(mod);
       const label = tier ? `Tier ${tier}` : 'no tier';
-      return short ? label : `${mod.text.replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, '$1–$2').replace(/\n/g, ' / ')} (${label})`;
+      return `${mod.text.replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, '$1–$2').replace(/\n/g, ' / ')} (${label})`;
     },
   });
   let saved = null;
