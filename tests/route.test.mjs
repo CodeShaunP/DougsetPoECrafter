@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parseItem } from '../docs/parse.js';
 import { familiesFor } from '../docs/mods.js';
 import { limitsFor } from '../docs/analyze.js';
-import { additions, apply, essenceFamilies, OMENS, ORBS, poolAt, stateOf, whyNot, workshop } from '../docs/craft.js';
+import { additions, apply, desecrate, essenceFamilies, OMENS, ORBS, poolAt, REVEAL, stateOf, whyNot, workshop } from '../docs/craft.js';
 import { explain, planner, solve } from '../docs/route.js';
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url)));
@@ -30,7 +30,7 @@ function setup(text) {
   const families = familiesFor(data, item.base);
   essenceFamilies(shop, families).forEach((f, k) => families.set(k, f));
   const goal = (label, tier) => {
-    const f = [...families.values()].find((x) => x.label === label && !x.desecrated);
+    const f = [...families.values()].find((x) => x.label === label);
     assert.ok(f, `no mod called ${label}`);
     return { goal: f.tiers[tier - 1] };
   };
@@ -47,13 +47,15 @@ test('every currency keeps an item legal', () => {
     const fractured = state.mods.filter((m) => m.fractured);
     let s = state;
     for (let i = 0; i < 600; i++) {
-      const usable = [...ORBS, ...shop.essences].filter((c) => !whyNot(shop, s, c));
+      const usable = [...shop.orbs, ...shop.essences].filter((c) => c.kind !== 'vaal' && !whyNot(shop, s, c));
       if (!usable.length) break;
       s = apply(shop, s, usable[Math.floor(random() * usable.length)], [], random);
       for (const side of ['prefix', 'suffix']) assert.ok(s.mods.filter((m) => m.mod.side === side).length <= shop.limits[side]);
       const groups = s.mods.flatMap((m) => m.mod.groups);
       assert.equal(new Set(groups).size, groups.length, 'two mods from one group');
       assert.ok(s.mods.filter((m) => m.crafted).length <= crafted, 'more than one crafted mod');
+      assert.ok(s.mods.filter((m) => m.desecrated).length <= 1, 'more than one desecrated mod');
+      assert.ok(!s.mods.some((m) => m.desecrated && m.fractured), 'a desecrated mod was fractured');
       fractured.forEach((f) => assert.ok(s.mods.some((m) => m.mod === f.mod), 'a fractured mod was removed'));
     }
   }
@@ -98,18 +100,22 @@ test('a fire mod stops cold spell mods from being added', () => {
 
 // The route finder works on a simplified item. Playing its plan on full items should cost
 // about what it promised.
-for (const [title, text, wanted, basePrice] of [
+const cheapFracture = { ...prices, 'Fracturing Orb': 5 };
+for (const [title, text, wanted, basePrice, uses, cost = prices, runs = 1500] of [
   ['one mod on a used ring', items.RareWithImplicit, [['+# to maximum Life', 3]], null],
   ['two mods on a new ring', NORMAL_RING, [['+# to maximum Life', 3], ['+#% to Fire Resistance', 3]], 5],
   ['three mods with starting over', items.RareWithImplicit, [['+# to maximum Life', 3], ['+#% to Fire Resistance', 3], ['+#% to Cold Resistance', 3]], 5],
+  ['a desecrated mod', NORMAL_RING, [['#% increased Skill Speed', 1], ['+# to maximum Life', 3]], 5, 'desecrate'],
+  ['a corrupted enchantment', NORMAL_RING.replace('Rings', 'Gloves').replace('Ruby Ring', 'Stocky Mitts'), [['+1 to Maximum Frenzy Charges', 1], ['+# to maximum Life', 5]], 5, 'vaal'],
+  ['fracturing', NORMAL_RING, [['+# to maximum Life', 2], ['+#% to Fire Resistance', 2], ['+#% to Cold Resistance', 2]], 400, 'fracture', cheapFracture],
 ]) {
   test(`the promised cost holds up in play: ${title}`, () => {
     const { shop, goal, state } = setup(text);
-    const plan = planner(shop, wanted.map((w) => goal(...w)), prices, basePrice);
+    const plan = planner(shop, wanted.map((w) => goal(...w)), cost, basePrice);
     const solution = solve(plan, plan.shorten(state));
     assert.ok(solution.settled);
     const random = dice(3);
-    const runs = 1500;
+    const used = new Set();
     let total = 0;
     for (let r = 0; r < runs; r++) {
       for (let s = state; ; ) {
@@ -117,13 +123,15 @@ for (const [title, text, wanted, basePrice] of [
         if (plan.isGoal(short)) break;
         const { move } = solution.best[solution.idOf(short)];
         total += move.cost;
+        used.add(move.currency.kind);
         if (move.currency.kind === 'restart') s = { rarity: 'Normal', mods: [] };
         else {
           assert.equal(whyNot(shop, s, move.currency, move.omens), null);
-          s = apply(shop, s, move.currency, move.omens, random);
+          s = apply(shop, s, move.currency, move.omens, random, plan.choose);
         }
       }
     }
+    if (uses) assert.ok(used.has(uses), `never used ${uses}`);
     const ratio = total / runs / solution.value[0];
     assert.ok(ratio > 0.85 && ratio < 1.15, `played ${(total / runs).toFixed(1)}, promised ${solution.value[0].toFixed(1)}`);
     const shown = explain(plan, solution, 0, { random: dice(4) });
@@ -136,9 +144,82 @@ test('goals only an essence can give, and goals nothing can give', () => {
   const plan = planner(shop, [goal('#% increased maximum Life', 1)], prices);
   const solution = solve(plan, plan.shorten(state));
   assert.equal(explain(plan, solution).steps.at(-1).name, 'Perfect Essence of the Body');
-  const desecrated = [...familiesFor(data, shop.base).values()].find((f) => f.desecrated);
-  const none = planner(shop, [{ goal: desecrated.tiers[0] }], prices, 5);
-  assert.equal(solve(none, none.shorten(state)), null);
+  // A Vaal Orb can miss, and without starting over there's no second try.
+  const life = goal('+# to maximum Life', 5);
+  const enchant = { goal: shop.enchants[0] };
+  const once = planner(shop, [life, enchant], prices);
+  assert.equal(solve(once, once.shorten(state)), null);
+  const again = planner(shop, [life, enchant], prices, 5);
+  assert.ok(solve(again, again.shorten(state)).settled);
+});
+
+test('fracturing needs four mods that can be fractured, and skips the desecrated one', () => {
+  const { shop, state } = setup(items.RareWithImplicit);
+  const four = { rarity: 'Rare', mods: state.mods.slice(0, 4).map((m) => ({ ...m, fractured: false })) };
+  assert.equal(four.mods.length, 4);
+  const marked = { ...four, mods: four.mods.map((m, i) => ({ ...m, desecrated: i === 0 })) };
+  assert.match(whyNot(shop, marked, orb('Fracturing Orb')), /4 mods/);
+  assert.equal(whyNot(shop, four, orb('Fracturing Orb')), null);
+  const done = apply(shop, four, orb('Fracturing Orb'), [], dice(5));
+  assert.equal(done.mods.filter((m) => m.fractured).length, 1);
+  assert.match(whyNot(shop, done, orb('Fracturing Orb')), /Already/);
+});
+
+test('a bone offers three mods for one side, mostly with one that is desecrated only', () => {
+  const { shop, state } = setup(items.RareWithImplicit);
+  const [gnawed, preserved, ancient] = shop.orbs.filter((o) => o.kind === 'desecrate');
+  assert.equal(preserved.name, 'Preserved Collarbone');
+  assert.match(whyNot(shop, state, gnawed), /item level 64/);
+  assert.match(whyNot(shop, state, preserved, [omen('Omen of Dextral Necromancy')]), /No open suffix/);
+  const random = dice(6);
+  const seen = [0, 0, 0, 0];
+  const tries = 20000;
+  for (let i = 0; i < tries; i++) {
+    const { side, item, draw } = desecrate(shop, state, preserved, [], random);
+    const shown = draw();
+    assert.equal(item.mods.length, state.mods.length); // there was room, so nothing was removed
+    assert.equal(new Set(shown).size, 3);
+    assert.ok(shown.every((m) => m.side === side));
+    seen[shown.filter((m) => m.domain === 'desecrated').length]++;
+  }
+  REVEAL.forEach((p, k) => assert.ok(Math.abs(seen[k] / tries - p) < 0.01, `${k}: ${seen[k] / tries}`));
+  for (let i = 0; i < 200; i++) {
+    const shown = desecrate(shop, state, preserved, [omen('Omen of the Liege')], random).draw();
+    assert.ok(shown.some((m) => m.name.includes('Amanamu')));
+    assert.ok(desecrate(shop, state, ancient, [], random).draw().every((m) => m.domain === 'desecrated' || poolAt(shop, 40).some((e) => e.mod === m)));
+  }
+  const once = apply(shop, state, preserved, [], random);
+  assert.match(whyNot(shop, once, preserved), /Already/);
+  const light = apply(shop, once, orb('Orb of Annulment'), [omen('Omen of Light')], random);
+  assert.deepEqual(light.mods, state.mods);
+  // On a full item a random mod makes room.
+  let full = once;
+  while (full.mods.length < 6) full = apply(shop, full, orb('Exalted Orb'), [], random);
+  full = { ...full, mods: full.mods.map((m) => ({ ...m, desecrated: false })) };
+  assert.equal(apply(shop, full, preserved, [], random).mods.length, 6);
+});
+
+test('a Vaal Orb ends the crafting', () => {
+  const { shop, state } = setup(items.RareWithImplicit);
+  const random = dice(7);
+  const seen = {};
+  for (let i = 0; i < 4000; i++) {
+    const after = apply(shop, state, orb('Vaal Orb'), [], random);
+    seen[after.corrupted] = (seen[after.corrupted] ?? 0) + 1;
+    assert.equal(after.mods.length, state.mods.length);
+    assert.equal(Boolean(after.enchant), after.corrupted === 'enchant');
+    for (const c of [...shop.orbs, ...shop.essences]) assert.match(whyNot(shop, after, c) ?? '', /./);
+  }
+  assert.equal(Object.keys(seen).length, 4);
+  for (const n of Object.values(seen)) assert.ok(Math.abs(n / 4000 - 0.25) < 0.03);
+  assert.notEqual(apply(shop, state, orb('Vaal Orb'), [omen('Omen of Corruption')], random).corrupted, 'nothing');
+});
+
+test('jewels take bones and enchantments of their own', () => {
+  const { shop } = setup('Item Class: Jewels\nRarity: Rare\nX\nRuby\n--------\nItem Level: 80\n--------\n{ Prefix Modifier "x" }\n1');
+  assert.deepEqual(shop.orbs.filter((o) => o.kind === 'desecrate').map((o) => o.name), ['Preserved Cranium']);
+  assert.ok(shop.enchants.some((m) => /Corrupted Blood/.test(m.text)));
+  assert.ok(!setup(NORMAL_RING).shop.enchants.some((m) => /Corrupted Blood/.test(m.text)));
 });
 
 test('measured odds are used where they exist, and guesses fill the gaps', () => {

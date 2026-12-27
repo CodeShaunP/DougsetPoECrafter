@@ -1,5 +1,5 @@
 // Compares a pasted item with the mods the player wants.
-import { canSpawn, shareGroup } from './mods.js';
+import { canSpawn, familyKey, shareGroup } from './mods.js';
 
 const RARE_LIMIT = 3;
 const JEWEL_LIMIT = 2;
@@ -47,7 +47,8 @@ export function analyze(item, families, targets) {
     const family = families.get(t.key);
     const goal = family.tiers[t.tier - 1];
     const row = { ...t, family, goal, status: 'missing', current: null, notes: [] };
-    const current = item.mods.find((m) => m.family === t.key && !claimed.has(m));
+    const enchanted = family.enchant && item.enchant && familyKey(item.enchant) === t.key;
+    const current = enchanted ? { mod: item.enchant, family: t.key } : item.mods.find((m) => m.family === t.key && !claimed.has(m));
     if (current) {
       claimed.add(current);
       row.current = current;
@@ -79,7 +80,7 @@ export function analyze(item, families, targets) {
       if (kind) {
         problems.push(
           `“${wants[i].family.label}” and “${wants[j].family.label}” can’t be on the same item` +
-            (kind === 'group' ? ', because they belong to the same mod group.' : ', because each one blocks the other.'),
+            (wants[i].family.enchant ? ', because a Vaal Orb adds only one enchantment.' : kind === 'group' ? ', because they belong to the same mod group.' : ', because each one blocks the other.'),
         );
       }
     }

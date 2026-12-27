@@ -16,7 +16,7 @@ const leagues = await get('leagues');
 const league = leagues.find((l) => !/^(HC |Hardcore|Standard|Early Access)/.test(l.id))?.id ?? 'Standard';
 
 const prices = {};
-for (const type of ['Currency', 'Essences', 'Ritual', 'Verisium']) {
+for (const type of ['Currency', 'Essences', 'Ritual', 'Verisium', 'Abyss']) {
   const { core, items, lines } = await get(`exchange/current/overview?league=${encodeURIComponent(league)}&type=${type}`);
   const perExalted = core.primary === 'exalted' ? 1 : core.rates.exalted;
   const names = new Map(items.map((i) => [i.id, i.name]));
