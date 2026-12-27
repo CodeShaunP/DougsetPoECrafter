@@ -1,5 +1,6 @@
 // The practice bench: use currency on a copy of the item without spending any.
 import { addDesecrated, apply, desecrate, OMENS, whyNot } from './craft.js';
+import { cardNote, itemCard } from './card.js';
 import { $, button, el, money } from './ui.js';
 
 const GROUPS = [
@@ -24,7 +25,7 @@ function omenText(o) {
   return o.kind === 'annul' ? 'removes two mods' : 'adds two mods';
 }
 
-export function createBench({ prices, tierText, isWanted, ask }) {
+export function createBench({ prices, tierText, tierOf, isWanted, ask }) {
   let shop = null;
   let start = null;
   let state = null;
@@ -38,10 +39,11 @@ export function createBench({ prices, tierText, isWanted, ask }) {
   const activeFor = (currency) => OMENS.filter((o) => omens.has(o.name) && o.kind === currency.kind);
   const spent = () => history.reduce((sum, h) => sum + h.cost, 0);
   const plain = (mod) => mod.text.replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, '$1–$2');
+  const onNewBase = () => history.some((h) => h.newBase);
   const fresh = () => ({ rarity: 'Normal', mods: [] });
 
-  function record(text, cost, next, unpriced) {
-    history.push({ text, cost, before: state, unpriced });
+  function record(text, cost, next, unpriced, newBase = false) {
+    history.push({ text, cost, before: state, unpriced, newBase });
     state = next;
     suggestion = null;
     render();
@@ -71,7 +73,7 @@ export function createBench({ prices, tierText, isWanted, ask }) {
 
   function restart() {
     omens.clear();
-    record('Started over on a new base', basePrice ?? 0, fresh(), []);
+    record('Started over on a new base', basePrice ?? 0, fresh(), [], true);
   }
 
   function followSuggestion() {
@@ -82,22 +84,23 @@ export function createBench({ prices, tierText, isWanted, ask }) {
   }
 
   function renderItem() {
-    const rows = [];
-    for (const side of ['prefix', 'suffix']) {
-      const mods = state.mods.filter((m) => m.mod.side === side);
-      const limit = state.rarity === 'Normal' ? 0 : state.rarity === 'Magic' ? Math.min(1, shop.limits[side]) : shop.limits[side];
-      rows.push(el('h3', '', el('span', '', side === 'prefix' ? 'Prefixes' : 'Suffixes'), el('span', '', `${mods.length} of ${limit}`)));
-      for (const m of mods) {
-        const notes = [tierText(m.mod, true), m.fractured && 'fractured', m.crafted && 'crafted', m.desecrated && 'desecrated'].filter(Boolean).join(', ');
-        rows.push(el('div', 'row', el('div', '', el('span', 'mod', plain(m.mod)), el('span', 'meta', notes)),
-          isWanted(m.mod) ? el('span', 'status done', 'Wanted') : null));
-      }
-    }
-    if (state.enchant) {
-      rows.unshift(el('h3', '', 'Corrupted enchantment'), el('div', 'row', el('span', 'mod', plain(state.enchant)), isWanted(state.enchant) ? el('span', 'status done', 'Wanted') : null));
-    }
-    $('bench-item').className = state.rarity;
-    $('bench-item').replaceChildren(el('div', 'name', shop.item.baseName), el('p', 'facts', `${state.rarity} · Item level ${shop.level}${state.corrupted ? ' · Corrupted' : ''}`), ...rows);
+    const wanted = (mod) => (isWanted(mod) ? el('span', 'status done', 'Wanted') : null);
+    const mods = [...state.mods].sort((a, b) => a.mod.side.localeCompare(b.mod.side)).map((m) => ({
+      mod: m.mod,
+      side: m.mod.side,
+      text: plain(m.mod),
+      tier: tierOf(m.mod),
+      notes: [!tierOf(m.mod) && 'no tier', m.fractured && 'fractured', m.crafted && 'crafted', m.desecrated && 'desecrated'].filter(Boolean).join(', '),
+      action: wanted(m.mod),
+    }));
+    const most = (side) => (state.rarity === 'Normal' ? 0 : state.rarity === 'Magic' ? Math.min(1, shop.limits[side]) : shop.limits[side]);
+    $('bench-item').replaceChildren(
+      itemCard(shop.item, {
+        names: [shop.item.baseName], rarity: state.rarity, mods, newBase: onNewBase(),
+        enchant: state.enchant, enchantAction: state.enchant && wanted(state.enchant), flags: state.corrupted ? ['Corrupted'] : [],
+      }),
+      cardNote(mods, { prefix: most('prefix'), suffix: most('suffix') }),
+    );
   }
 
   function renderSpend() {
@@ -126,7 +129,7 @@ export function createBench({ prices, tierText, isWanted, ask }) {
       el('p', 'meta', 'These are the choices at the Well of Souls. You have to take one.'),
       el('div', 'tools', ...shown.map((mod) => {
         const b = button('', () => finish(names, addDesecrated(item, mod)), 'tool');
-        b.append(el('span', '', tierText(mod)), el('span', 'meta', [mod.side, mod.domain === 'desecrated' && 'desecrated only', isWanted(mod) && 'wanted'].filter(Boolean).join(', ')));
+        b.append(el('span', 'mod', tierText(mod)), el('span', 'meta', [mod.side, mod.domain === 'desecrated' && 'desecrated only', isWanted(mod) && 'wanted'].filter(Boolean).join(', ')));
         return b;
       })),
       again ? el('div', 'reroll', button('Reroll the choices once', () => {

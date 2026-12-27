@@ -33,6 +33,13 @@ async function gameVersion() {
 // "[Rarity|Rare]" is shown in game as "Rare", and "[Spell]" as "Spell".
 const plain = (text) => text.replace(/\[(?:[^\]|]*\|)?([^\]]*)\]/g, '$1');
 
+// The words the game underlines on an item are the ones in brackets. They're saved as numbers into one shared list.
+const words = new Map();
+const underlined = (text) => [...new Set([...text.matchAll(/\[(?:[^\]|]*\|)?([^\]]*)\]/g)].map((m) => m[1]).filter(Boolean))].map((word) => {
+  if (!words.has(word)) words.set(word, words.size);
+  return words.get(word);
+});
+
 const [mods, baseItems, itemClasses, version] = await Promise.all([
   load('mods'), load('base_items'), load('item_classes'), gameVersion(),
 ]);
@@ -59,6 +66,7 @@ for (const [id, mod] of Object.entries(mods)) {
     id,
     name: mod.name,
     text: plain(mod.text),
+    words: underlined(mod.text),
     side: mod.generation_type,
     level: mod.required_level,
     type: mod.type,
@@ -78,6 +86,7 @@ for (const [id, mod] of Object.entries(mods)) {
     id,
     name: '',
     text: plain(mod.text),
+    words: underlined(mod.text),
     side: 'enchant',
     level: mod.required_level,
     type: mod.type,
@@ -89,5 +98,5 @@ for (const [id, mod] of Object.entries(mods)) {
   });
 }
 
-await writeFile(new URL('../docs/data.json', import.meta.url), JSON.stringify({ version, bases, mods: outMods }));
+await writeFile(new URL('../docs/data.json', import.meta.url), JSON.stringify({ version, bases, words: [...words.keys()], mods: outMods }));
 console.log(`PoE2 ${version}: ${Object.values(bases).reduce((n, b) => n + Object.keys(b).length, 0)} bases, ${outMods.length} mods`);
