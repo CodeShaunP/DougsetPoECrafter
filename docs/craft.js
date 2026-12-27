@@ -75,7 +75,7 @@ export const stateOf = (item) => ({
 /** Mods this base only gets from essences or alloys, in the same shape as familiesFor. */
 export function essenceFamilies(shop, families) {
   const extra = new Map();
-  for (const { mod } of shop.essences) {
+  for (const mod of shop.essences.flatMap((e) => e.mods)) {
     const key = familyKey(mod);
     if (families.has(key)) continue;
     if (!extra.has(key)) extra.set(key, { key, side: mod.side, essence: true, desecrated: false, groups: mod.groups, tiers: [], label: labelOf(mod) });
@@ -113,11 +113,12 @@ export function workshop(data, essenceTable, weightTable, item, limits) {
   const byId = new Map(data.mods.map((m) => [m.id, m]));
   const essences = [];
   for (const [name, table] of Object.entries(essenceTable.essences)) {
-    for (const [id, bases] of Object.entries(table)) {
-      if (!bases.some((b) => keys.includes(b)) || !byId.has(id)) continue;
+    // More than one mod means the essence picks one of them at random.
+    const mods = Object.entries(table).filter(([id, bases]) => bases.some((b) => keys.includes(b)) && byId.has(id)).map(([id]) => byId.get(id));
+    if (mods.length) {
       // Lesser, normal and Greater ones upgrade a Magic item. The rest swap a mod on a Rare.
       const upgrade = /^(Lesser |Greater )?Essence of (the (Body|Mind|Infinite)|Enhancement|Abrasion|Flames|Ice|Electricity|Ruin|Battle|Sorcery|Haste|Seeking|Insulation|Thawing|Grounding|Alacrity|Opulence|Command)$/.test(name);
-      essences.push({ name, kind: upgrade ? 'essence' : 'swap', mod: byId.get(id), fractured: name === 'Essence of the Breach' });
+      essences.push({ name, kind: upgrade ? 'essence' : 'swap', mods, side: mods[0].side, fractured: name === 'Essence of the Breach' });
     }
   }
   const special = data.mods.filter((m) => isEligible(m, base) && m.level <= level);
@@ -156,6 +157,9 @@ export function additions(shop, state, floor, side) {
   return fitting(shop, state, poolAt(shop, floor).filter(({ mod }) => open.includes(mod.side)));
 }
 
+/** The mods this essence could add now. An item never has two mods from one group. */
+const essenceMods = (state, essence) => essence.mods.filter((mod) => !state.mods.some((m) => m.mod.groups.some((g) => mod.groups.includes(g))));
+
 const removable = (state, what) => state.mods.filter((m) => !m.fractured && (!what || (what === 'desecrated' ? m.desecrated : m.mod.side === what)));
 
 /** Why this currency can't be used on the item now, or null when it can. */
@@ -185,8 +189,9 @@ export function whyNot(shop, state, currency, omens = []) {
   }
   if (kind === 'essence' || kind === 'swap') {
     if (state.mods.some((m) => m.crafted)) return 'Already has a crafted mod';
-    if (state.mods.some((m) => m.mod.groups.some((g) => currency.mod.groups.includes(g)))) return 'The item already has a mod of this kind';
-    const side = currency.mod.side;
+    if (!essenceMods(state, currency).length) return 'The item already has a mod of this kind';
+    if (currency.fractured && state.mods.some((m) => m.fractured)) return 'Already has a fractured mod';
+    const { side } = currency;
     const full = count(state, side) >= sideLimit(shop, 'Rare', side);
     if (full && (kind === 'essence' || remove !== side)) return `Needs an open ${side}, or the omen that removes one`;
   }
@@ -304,7 +309,7 @@ export function apply(shop, state, currency, omens = [], random = Math.random, c
       return { rarity, mods, ...result };
     }
     case 'swap': removeOne(); // falls through
-    case 'essence': rarity = 'Rare'; mods = [...mods, { mod: currency.mod, crafted: true, fractured: currency.fractured }]; break;
+    case 'essence': rarity = 'Rare'; mods = [...mods, { mod: pick(essenceMods(state, currency), () => 1, random), crafted: true, fractured: currency.fractured }]; break;
   }
   return { rarity, mods };
 }

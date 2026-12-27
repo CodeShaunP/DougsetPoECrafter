@@ -32,7 +32,9 @@ function findBase(bases, nameLine, rarity) {
 }
 
 function identify(data, base, found) {
-  const wanted = skeleton(found.lines.join('\n'));
+  // The Essence of Delirium's mod names the passive it picked.
+  const random = found.side === 'prefix' && /^Allocates /.test(found.lines[0] ?? '');
+  const wanted = skeleton(random ? 'Allocates a random Notable Passive Skill' : found.lines.join('\n'));
   let hits = data.mods.filter(
     (m) =>
       m.side === found.side &&

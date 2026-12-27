@@ -51,4 +51,19 @@ export function familiesFor(data, base) {
   return families;
 }
 
+const lows = (mod) => (mod.text.match(/\d[\d.]*(?=-|(?![\d.)]))/g) ?? []).map(Number);
+
+/**
+ * Whether a mod is the wanted one, at the wanted tier or better. Tiers compare by level, but an
+ * alloy's own version of an ordinary mod is outside the tiers, so that one compares by its numbers.
+ */
+export function satisfies(mod, goal) {
+  if (mod.side !== goal.side || mod.type !== goal.type || mod.domain !== goal.domain) return false;
+  if (mod.id === goal.id) return true;
+  if (!/^(Essence|Alloy)/.test(mod.id ?? '')) return mod.level >= goal.level;
+  const wanted = lows(goal);
+  const has = lows(mod);
+  return has.length === wanted.length && has.every((n, i) => n >= wanted[i]);
+}
+
 export const shareGroup = (a, b) => a.groups.some((g) => b.groups.includes(g));

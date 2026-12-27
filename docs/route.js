@@ -5,6 +5,7 @@
 // another mod of its group, or done? Plus how many other prefixes and suffixes there are, and
 // which mods are crafted, desecrated or fractured.
 import { OMENS, poolAt, REVEAL, vaalOutcomes } from './craft.js';
+import { satisfies } from './mods.js';
 
 const MISSING = 0;
 const BLOCKED = 1;
@@ -21,7 +22,7 @@ export function planner(shop, goals, prices, basePrice = null) {
   const n = goals.length;
   const sideOf = goals.map((g) => SIDES.indexOf(g.goal.side)); // -1 for a corrupted enchantment
   const enchant = sideOf.indexOf(-1);
-  const meets = (i, mod) => mod.side === goals[i].goal.side && mod.type === goals[i].goal.type && mod.domain === goals[i].goal.domain && mod.level >= goals[i].goal.level;
+  const meets = (i, mod) => satisfies(mod, goals[i].goal);
 
   // --- items and their short form ---
   // crafted and desecrated: 0 for none, a goal's number (from 1), or OTHER for any other mod.
@@ -307,16 +308,25 @@ export function planner(shop, goals, prices, basePrice = null) {
   }
   // Only essences that give a wanted mod are worth considering.
   for (const e of shop.essences) {
-    const i = goals.findIndex((_, k) => meets(k, e.mod));
-    if (i < 0 || e.fractured) continue;
-    const side = sideOf[i];
-    const finish = (s) => change(setGoal(s, i, DONE), { rarity: 2, crafted: i + 1 });
-    if (e.kind === 'essence') move(e, [], (s) => s.rarity === 1 && !s.crafted && s.goals[i] === MISSING && [[1, finish(s)]]);
+    const wanted = goals.flatMap((_, k) => (e.mods.some((mod) => meets(k, mod)) ? [k] : []));
+    if (!wanted.length) continue;
+    const side = SIDES.indexOf(e.side);
+    const ready = (s) => !s.crafted && !(e.fractured && s.locked) && wanted.some((i) => s.goals[i] === MISSING);
+    // It never adds a mod from a group the item had before it was used.
+    const finish = (s, before = s) => {
+      const taken = goals.filter((_, i) => before.goals[i] !== MISSING).flatMap((g) => g.goal.groups);
+      return normal(e.mods.filter((mod) => !overlap(mod.groups, taken)).map((mod) => {
+        const [i, value] = classify(s, mod);
+        const locked = !e.fractured ? s.locked : i < 0 ? lockJunk[side] : lockGoal(i);
+        return [1, change(gain(s, side, i, value), { rarity: 2, crafted: i < 0 ? OTHER : i + 1, locked })];
+      }));
+    };
+    if (e.kind === 'essence') move(e, [], (s) => s.rarity === 1 && ready(s) && finish(s));
     else {
       for (const [from, omens] of sided('swap', 'remove')) {
         move(e, omens, (s) => {
-          if (s.rarity !== 2 || s.crafted || s.goals[i] !== MISSING || (!open(s, side) && from !== side)) return null;
-          return take(s, from).map(([p, t]) => [p, finish(t)]);
+          if (s.rarity !== 2 || !ready(s) || (!open(s, side) && from !== side)) return null;
+          return take(s, from).flatMap(([p, t]) => finish(t, s).map(([q, u]) => [p * q, u]));
         });
       }
     }

@@ -172,7 +172,7 @@ export function createBench({ prices, tierText, isWanted, ask }) {
       if (!ready.length) continue;
       groups.push(el('h3', '', title), el('div', 'tools', ...ready.map((c) => {
         const b = button('', () => use(c), 'tool');
-        b.append(el('span', '', c.name), el('span', 'meta', [c.floor === undefined && tierText(c.mod), prices[c.name] ? money(prices[c.name], prices) : 'no price'].filter(Boolean).join(', ')));
+        b.append(el('span', '', c.name), el('span', 'meta', [c.floor === undefined && c.mods.map((m) => tierText(m)).join(' or '), prices[c.name] ? money(prices[c.name], prices) : 'no price'].filter(Boolean).join(', ')));
         return b;
       })));
     }

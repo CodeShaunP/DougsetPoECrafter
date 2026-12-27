@@ -49,6 +49,9 @@ for (const base of Object.values(baseItems)) {
   domains.add(base.domain);
 }
 
+// The export has no text for this one, because the passive is only chosen when the essence is used.
+if (mods.EssenceGrantedPassive) mods.EssenceGrantedPassive.text ||= 'Allocates a random Notable Passive Skill';
+
 const outMods = [];
 for (const [id, mod] of Object.entries(mods)) {
   if (!domains.has(mod.domain) || !['prefix', 'suffix'].includes(mod.generation_type) || !mod.text) continue;

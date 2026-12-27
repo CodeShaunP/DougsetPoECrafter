@@ -21,7 +21,7 @@ Needs Node 22 or later, plus Python 3 for the local web server. There is nothing
 
 ## What it covers
 
-Weapons, armour, jewellery, quivers and jewels, from items copied in English with Ctrl+Alt+C. Desecrated mods and corrupted enchantments can be goals too.
+Weapons, armour, jewellery, quivers and jewels, from items copied in English with Ctrl+Alt+C. Desecrated mods, corrupted enchantments and mods that only come from an essence or alloy can be goals too.
 
 The route uses orbs, omens, essences, alloys, Fracturing Orbs, bones and Vaal Orbs. It leaves out Forgemarks, Altered Collarbones, the Essence of the Abyss and corrupting an item twice. The practice bench also has the Omen of Whittling.
 
@@ -31,7 +31,7 @@ The route uses orbs, omens, essences, alloys, Fracturing Orbs, bones and Vaal Or
 - **Costs follow from the odds.** The tests play the route on full items and check that the average cost is within 15% of what the site promised, using the same odds.
 - **Bones and Vaal Orbs use players' own counts.** The game doesn't publish these odds. How often a bone offers desecrated-only mods comes from one player's count of 563 reveals on rings, reported by [ExileDesk](https://exiledesk.com/en/blog/arcane-surge-desecrated-gloves/), and the site uses it for every item. Those mods are treated as equally likely, although they probably aren't. A Vaal Orb's four outcomes are treated as equally likely too, which matches players' tests.
 - **Very hard goals can be simplified.** If checking fracturing and every use of desecration takes too long, the page shows the route without them and says so.
-- **One rule is an assumption.** A Perfect Essence needs an open slot on its side, or the omen that removes a mod from that side.
+- **Some essence rules are assumptions.** A Perfect Essence needs an open slot on its side, or the omen that removes a mod from that side. The essences “of the Infinite” pick Strength, Dexterity or Intelligence with equal chances. The Essence of the Breach, which adds a fractured mod, can’t be used on an item that already has one.
 
 ## Credits
 
