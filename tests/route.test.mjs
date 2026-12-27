@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseItem } from '../docs/parse.js';
-import { familiesFor } from '../docs/mods.js';
-import { limitsFor } from '../docs/analyze.js';
+import { familiesFor, satisfies } from '../docs/mods.js';
+import { analyze, limitsFor } from '../docs/analyze.js';
 import { additions, apply, desecrate, essenceFamilies, OMENS, ORBS, poolAt, REVEAL, stateOf, whyNot, workshop } from '../docs/craft.js';
 import { explain, planner, solve } from '../docs/route.js';
 
@@ -34,7 +34,7 @@ function setup(text) {
     assert.ok(f, `no mod called ${label}`);
     return { goal: f.tiers[tier - 1] };
   };
-  return { item, shop, goal, state: stateOf(item) };
+  return { item, shop, families, goal, state: stateOf(item) };
 }
 const orb = (name) => ORBS.find((o) => o.name === name);
 const omen = (name) => OMENS.find((o) => o.name === name);
@@ -107,6 +107,9 @@ for (const [title, text, wanted, basePrice, uses, cost = prices, runs = 1500] of
   ['three mods with starting over', items.RareWithImplicit, [['+# to maximum Life', 3], ['+#% to Fire Resistance', 3], ['+#% to Cold Resistance', 3]], 5],
   ['a desecrated mod', NORMAL_RING, [['#% increased Skill Speed', 1], ['+# to maximum Life', 3]], 5, 'desecrate'],
   ['a corrupted enchantment', NORMAL_RING.replace('Rings', 'Gloves').replace('Ruby Ring', 'Stocky Mitts'), [['+1 to Maximum Frenzy Charges', 1], ['+# to maximum Life', 5]], 5, 'vaal'],
+  ['a fractured essence mod', NORMAL_RING, [['+20% to Maximum Quality', 1], ['+#% to Fire Resistance', 3]], 5, 'swap'],
+  ['an essence that picks at random', NORMAL_RING.replace('Rings', 'Amulets').replace('Ruby Ring', 'Gold Amulet'), [['#% increased Strength', 1], ['+# to maximum Life', 4]], 5, 'swap'],
+  ['a random attribute on a base that can’t roll it', NORMAL_RING.replace('Rings', 'Boots').replace('Ruby Ring', 'Rough Greaves'), [['+# to Intelligence', 1], ['+# to maximum Life', 4]], 5, 'essence'],
   ['fracturing', NORMAL_RING, [['+# to maximum Life', 2], ['+#% to Fire Resistance', 2], ['+#% to Cold Resistance', 2]], 400, 'fracture', cheapFracture],
 ]) {
   test(`the promised cost holds up in play: ${title}`, () => {
@@ -151,6 +154,86 @@ test('goals only an essence can give, and goals nothing can give', () => {
   assert.equal(solve(once, once.shorten(state)), null);
   const again = planner(shop, [life, enchant], prices, 5);
   assert.ok(solve(again, again.shorten(state)).settled);
+});
+
+test('every essence-only mod gets a route on every kind of item', () => {
+  const seen = new Set();
+  let checked = 0;
+  for (const [itemClass, bases] of Object.entries(data.bases)) {
+    for (const [name, { tags }] of Object.entries(bases)) {
+      const kind = [itemClass, ...tags.filter((t) => t.endsWith('_armour'))].join();
+      if (seen.has(kind)) continue;
+      seen.add(kind);
+      const { item, shop, state } = setup(`Item Class: ${itemClass}\nRarity: Normal\n${name}\n--------\nItem Level: 82\n`);
+      if (!shop.entries.length) continue; // no ordinary mods in the game data, so it can't be made Magic
+      for (const family of essenceFamilies(shop, familiesFor(data, item.base)).values()) {
+        const plan = planner(shop, [{ goal: family.tiers[0] }], prices, 5);
+        assert.ok(solve(plan, plan.shorten(state))?.settled, `${kind}: ${family.label}`);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 400, `only ${checked} checked`);
+});
+
+test('an essence with several mods picks each one equally often, and never doubles a group', () => {
+  const { shop, state } = setup(items.RareWithImplicit);
+  const essence = shop.essences.find((e) => e.name === 'Essence of the Infinite');
+  assert.equal(essence.mods.length, 3);
+  const random = dice(8);
+  const strength = state.mods.find((m) => m.mod.type === 'Strength');
+  const magic = (mods) => ({ rarity: 'Magic', mods });
+  const count = (from) => {
+    const seen = {};
+    for (let i = 0; i < 3000; i++) {
+      const { type } = apply(shop, from, essence, [], random).mods.at(-1).mod;
+      seen[type] = (seen[type] ?? 0) + 1;
+    }
+    return seen;
+  };
+  const free = count(magic([]));
+  for (const type of ['Strength', 'Dexterity', 'Intelligence']) assert.ok(Math.abs(free[type] / 3000 - 1 / 3) < 0.04);
+  assert.deepEqual(Object.keys(count(magic([strength]))).sort(), ['Dexterity', 'Intelligence']);
+});
+
+test('the Essence of the Breach fractures its mod, so it needs an item without one', () => {
+  const { shop, state } = setup(items.RareWithImplicit);
+  const breach = shop.essences.find((e) => e.name === 'Essence of the Breach');
+  const [first, ...rest] = state.mods.map((m) => ({ ...m, fractured: false, crafted: false }));
+  assert.equal(whyNot(shop, { ...state, mods: [first, ...rest] }, breach), null);
+  assert.match(whyNot(shop, { ...state, mods: [{ ...first, fractured: true }, ...rest] }, breach), /fractured/);
+  const done = apply(shop, { ...state, mods: [first, ...rest] }, breach, [], dice(9));
+  const quality = done.mods.find((m) => m.mod.type === 'LocalMaximumQuality');
+  assert.ok(quality.fractured && quality.crafted);
+});
+
+test('an alloy counts towards the tiers its numbers reach', () => {
+  const { shop, goal, state } = setup('Item Class: Staves\nRarity: Normal\nAshen Staff\n--------\nItem Level: 82\n');
+  const alloy = shop.essences.find((e) => e.mods[0].id === 'AlloyExposureEffect1');
+  const [first, second] = [1, 2].map((tier) => goal('#% increased Exposure Effect', tier));
+  assert.equal(satisfies(alloy.mods[0], second.goal), true);
+  assert.equal(satisfies(alloy.mods[0], first.goal), false);
+  const uses = (g) => planner(shop, [g], prices, 5).moves.some((m) => m.currency === alloy);
+  assert.deepEqual([uses(first), uses(second)], [false, true]);
+  assert.ok(solve(planner(shop, [second], prices, 5), planner(shop, [second], prices, 5).shorten(state)).settled);
+});
+
+test('only one essence-only mod fits on an item', () => {
+  const { item, families, goal } = setup('Item Class: Body Armours\nRarity: Normal\nRusted Cuirass\n--------\nItem Level: 82\n');
+  const want = (label) => ({ key: [...families.values()].find((f) => f.label === label).key, tier: 1 });
+  const [life, chaos] = ['#% increased maximum Life', '#% of Physical Damage from Hits taken as Chaos Damage'].map(want);
+  assert.equal(analyze(item, families, [life]).possible, true);
+  assert.match(analyze(item, families, [life, chaos]).problems[0], /only one crafted mod/);
+  const mod = { ...goal('#% increased maximum Life', 1).goal };
+  const has = (extra) => ({ ...item, rarity: 'Rare', mods: [{ mod, family: life.key, side: 'prefix', text: '', crafted: true, ...extra }] });
+  assert.match(analyze(has({}), families, [life, chaos]).problems[0], /only one crafted mod/);
+  assert.equal(analyze(has({}), families, [chaos]).possible, true);
+  assert.equal(analyze(has({ fractured: true }), families, [chaos]).possible, false);
+});
+
+test('reads the passive an Essence of Delirium picked', () => {
+  const { item } = setup('Item Class: Body Armours\nRarity: Rare\nX\nRusted Cuirass\n--------\nItem Level: 82\n--------\n{ Crafted Prefix Modifier "Essence\'s" }\nAllocates Heavy Armour\n');
+  assert.equal(item.mods[0].mod?.type, 'EssenceGrantedPassive');
 });
 
 test('fracturing needs four mods that can be fractured, and skips the desecrated one', () => {

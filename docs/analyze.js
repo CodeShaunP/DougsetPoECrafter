@@ -1,5 +1,5 @@
 // Compares a pasted item with the mods the player wants.
-import { canSpawn, familyKey, shareGroup } from './mods.js';
+import { canSpawn, familyKey, satisfies, shareGroup } from './mods.js';
 
 const RARE_LIMIT = 3;
 const JEWEL_LIMIT = 2;
@@ -53,7 +53,7 @@ export function analyze(item, families, targets) {
       claimed.add(current);
       row.current = current;
       // Compare by level, since an item can hold tiers that no longer roll on its base.
-      row.status = current.mod.level >= goal.level ? 'done' : 'upgrade';
+      row.status = current.mod === goal || satisfies(current.mod, goal) ? 'done' : 'upgrade';
     }
     if (row.status !== 'done') {
       if (!family.essence && goal.level > item.level) {
@@ -84,6 +84,19 @@ export function analyze(item, families, targets) {
         );
       }
     }
+  }
+
+  // Essences and alloys add a crafted mod, and the game allows one of those on an item.
+  const essenceOnly = wants.filter((w) => w.family.essence);
+  const toCraft = essenceOnly.filter((w) => w.status !== 'done');
+  const keep = toCraft.length ? essenceOnly.find((w) => w.status === 'done' && w.current.crafted) : null;
+  const [one, two] = keep ? [keep, toCraft[0]] : toCraft;
+  if (two) problems.push(`“${one.family.label}” and “${two.family.label}” can’t be on the same item, because each one only comes from an essence or alloy, and an item can have only one crafted mod.`);
+  const lockedCraft = item.mods.find((m) => m.crafted && m.fractured);
+  for (const w of toCraft) {
+    if (!lockedCraft || w.current === lockedCraft) continue;
+    w.status = 'impossible';
+    w.notes.push('The item’s crafted mod is fractured, so it can’t make way for this one.');
   }
 
   for (const extra of extras) {

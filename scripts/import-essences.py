@@ -19,7 +19,15 @@ ATTRIBUTES = re.compile(r"_(str|dex|int|str_dex|str_int|dex_int)$")
 
 def words(text):
     text = re.sub(r"\([+-]?[\d.]+-[+-]?[\d.]+\)|[+-]?\d[\d.,]*", "#", text)
-    return re.sub(r"\s+", " ", text.replace("+#", "#").replace("\n", ", ")).lower()
+    text = re.sub(r"\s+", " ", text.replace("+#", "#").replace("\n", ", ")).lower()
+    # The two sources list the halves of a hybrid mod in different orders.
+    return ", ".join(sorted(text.split(", ")))
+
+
+def wordings(text):
+    """"Strength, Dexterity or Intelligence" means a random one of three mods."""
+    pick = "Strength, Dexterity or Intelligence"
+    return [text.replace(pick, x) for x in ("Strength", "Dexterity", "Intelligence")] if pick in text else [text]
 
 
 def numbers(text):
@@ -51,15 +59,22 @@ for essence in source["essences"]:
             continue
         entry = source["mods"][row]
         side = "prefix" if entry["a"] == "p" else "suffix"
-        hits = [m for m in index[side, words(entry["t"]), level] if set(m["groups"]) & set(entry["g"])]
         rolls = [t[2] for t in source["tiers"].get(str(row), {}).get(base, []) if t[0] == level]
-        if rolls:
-            want = sorted(sorted(map(abs, r)) for r in rolls[0])
-            hits = [m for m in hits if numbers(m["text"]) == want] or hits
-        if entry["k"] == "e":
-            hits = [m for m in hits if m["id"].startswith("Essence")] or hits
-        if hits:
-            result[hits[0]["id"]].append(key)
+        options = wordings(entry["t"])
+        found = []
+        for text in options:
+            hits = index[side, words(text), level]
+            if len(options) == 1:
+                hits = [m for m in hits if set(m["groups"]) & set(entry["g"])]
+            if rolls:
+                want = sorted(sorted(map(abs, r)) for r in rolls[0])
+                hits = [m for m in hits if numbers(m["text"]) == want] or hits
+            if entry["k"] == "e":
+                hits = [m for m in hits if m["id"].startswith(("Essence", "Alloy"))] or hits
+            found += hits[:1]
+        if len(found) == len(options):
+            for mod in found:
+                result[mod["id"]].append(key)
         else:
             skipped[essence["name"]] += 1
     if result:

@@ -1,4 +1,4 @@
-import { familiesFor, familyKey } from './mods.js';
+import { familiesFor, familyKey, satisfies } from './mods.js';
 import { parseItem, ItemError } from './parse.js';
 import { analyze, bestTier, limitsFor } from './analyze.js';
 import { essenceFamilies, stateOf, workshop } from './craft.js';
@@ -86,6 +86,8 @@ function addTarget(key, tier) {
 }
 
 const SIDE_TITLES = { prefix: 'Prefixes', suffix: 'Suffixes', enchant: 'Corrupted enchantment' };
+// The essences and alloys that give a mod no orb can add.
+const sourcesOf = (family) => [...new Set(shop.essences.filter((e) => e.mods.some((m) => family.tiers.includes(m))).map((e) => e.name))];
 const sideName = (side, n) => (side === 'prefix' ? (n === 1 ? 'prefix' : 'prefixes') : n === 1 ? 'suffix' : 'suffixes');
 const tierOf = (m) => {
   const index = families.get(m.family)?.tiers.indexOf(m.mod) ?? -1;
@@ -164,7 +166,7 @@ function renderTargets() {
       });
       remove.setAttribute('aria-label', `Remove ${family.label}`);
       const row = el('div', 'row targets-row',
-        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Only from desecration') : family.enchant ? el('span', 'meta', 'Only from a Vaal Orb') : family.essence ? el('span', 'meta', `Only from ${join([...new Set(shop.essences.filter((e) => family.tiers.includes(e.mod)).map((e) => e.name))], 'or')}`) : null),
+        el('div', '', el('span', 'mod', family.label), family.desecrated ? el('span', 'meta', 'Only from desecration') : family.enchant ? el('span', 'meta', 'Only from a Vaal Orb') : family.essence ? el('span', 'meta', `Only from ${join(sourcesOf(family), 'or')}`) : null),
         el('div', 'actions', select, remove));
       row.dataset.key = t.key;
       box.append(row);
@@ -360,7 +362,7 @@ function matches() {
   return [...families.values()]
     .filter((f) => !targets.some((t) => t.key === f.key))
     .filter((f) => {
-      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''} ${f.enchant ? 'corrupted enchantment vaal' : ''} ${f.essence ? 'essence alloy' : ''}`.toLowerCase();
+      const text = `${f.label} ${f.side} ${f.desecrated ? 'desecrated' : ''} ${f.enchant ? 'corrupted enchantment vaal' : ''} ${f.essence ? `${sourcesOf(f).join(' ')}` : ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     })
     .sort((a, b) => Boolean(a.enchant) - Boolean(b.enchant) || a.desecrated - b.desecrated || Boolean(a.essence) - Boolean(b.essence) || a.side.localeCompare(b.side) || a.label.length - b.label.length);
@@ -392,7 +394,7 @@ function openOptions() {
   const hits = matches();
   options.replaceChildren(...hits.map((f, i) => {
     const best = bestTier(f, item.level);
-    const facts = [f.enchant ? 'Corrupted enchantment' : f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'only from desecration', f.enchant ? 'only from a Vaal Orb' : f.essence ? 'only from an essence or alloy' : best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
+    const facts = [f.enchant ? 'Corrupted enchantment' : f.side === 'prefix' ? 'Prefix' : 'Suffix', f.desecrated && 'only from desecration', f.enchant ? 'only from a Vaal Orb' : f.essence ? `only from ${join(sourcesOf(f), 'or')}` : best ? `up to Tier ${best} at this item level` : `needs item level ${f.tiers.at(-1).level}`].filter(Boolean).join(', ');
     const row = el('li', '', el('span', 'mod', f.label), el('span', 'meta', facts));
     row.id = `option-${i}`;
     row.setAttribute('role', 'option');
@@ -444,7 +446,7 @@ try {
     ask: askBench,
     isWanted: (mod) => targets.some((t) => {
       const goal = families.get(t.key).tiers[t.tier - 1];
-      return familyKey(mod) === t.key && mod.level >= goal.level;
+      return satisfies(mod, goal);
     }),
     tierText: (mod, short) => {
       const tier = (families.get(familyKey(mod))?.tiers.indexOf(mod) ?? -1) + 1;
